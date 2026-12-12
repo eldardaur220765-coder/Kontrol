@@ -2,7 +2,7 @@ name: Windows Kids Build
 
 on:
   push:
-    branches: [ "main", "windows-kids-mvp" ]
+    branches: [ "windows-kids-mvp" ]
     paths:
       - "KontrolKids/**"
       - ".github/workflows/windows.yml"
@@ -21,18 +21,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Set up .NET 8
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
-
       - name: Restore
         run: dotnet restore KontrolKids/KontrolKids.csproj
-
       - name: Publish single-file Windows x64 executable
         run: dotnet publish KontrolKids/KontrolKids.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish/KontrolKids
-
       - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
