@@ -1,4 +1,4 @@
-# Kontrol Kids for Windows — 0.2.0
+# Kontrol Kids for Windows — 0.2.1
 
 The Windows child-side companion for Kontrol.
 
@@ -28,8 +28,8 @@ Only private IPv4 LAN addresses are accepted by the TCP API. The pairing code is
 - Monitoring and limit enforcement work while Kontrol Kids is running. This build is not yet a Windows service.
 - Usage is estimated from the foreground window while recent keyboard/mouse activity is detected. No screenshots, keystrokes, window-title history, or web history are recorded.
 - The application catalogue includes desktop programs for which an executable process name can be identified. Some Store apps or shortcuts without a resolvable executable may be absent.
-- At a limit, the active app receives a normal `WM_CLOSE` request. Apps can ignore that request or prompt to save work.
-- The overall limit requests normal closure of the current non-system foreground app when reached; it does not lock Windows or sign the user out.
+- At an individual app limit, the active app receives a normal `WM_CLOSE` request. Apps can ignore that request or prompt to save work.
+- When the overall computer limit is reached, Kontrol Kids calls the Windows `LockWorkStation` API to lock the current Windows session. If the user unlocks while the limit remains exhausted, the app requests the lock again.
 - A normal desktop app is not tamper-proof. A user with Task Manager access, another Windows account, or administrator rights may close or remove it.
 
 ## Build
