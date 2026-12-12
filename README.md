@@ -22,4 +22,4 @@ Android parental-control application. A single APK is installed on the child's p
 
 ## Build
 
-GitHub Actions builds a debug APK and publishes it as the `ParentControl-debug` workflow artifact. The workflow downloads files using the GitHub API because this repository uses SHA-256 Git object IDs, which are incompatible with the stock Git checkout action in the current runner.
+GitHub Actions builds a debug APK and publishes it as the `Kontrol-debug` workflow artifact. The workflow downloads files using the GitHub API because this repository uses SHA-256 Git object IDs, which are incompatible with the stock Git checkout action in the current runner.
