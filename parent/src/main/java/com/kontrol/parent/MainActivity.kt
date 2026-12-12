@@ -142,7 +142,10 @@ private fun ParentScreen(context: Context) {
         }
     }
 
-    fun persistCurrentDraft(messageOnSuccess: String) {
+    fun persistCurrentDraft(
+        messageOnSuccess: String,
+        appsSnapshot: List<AppLimitDraft> = appLimits
+    ) {
         val device = selected ?: return
         val overall = overallLimitText.toIntOrNull()
         if (overall == null || overall !in 0..1440) {
@@ -151,7 +154,7 @@ private fun ParentScreen(context: Context) {
         }
         scope.launch {
             withContext(Dispatchers.IO) {
-                persistDraft(context, device.id, ParentDraft(overall, appLimits))
+                persistDraft(context, device.id, ParentDraft(overall, appsSnapshot))
             }
             statusMessage = messageOnSuccess
         }
@@ -263,8 +266,9 @@ private fun ParentScreen(context: Context) {
                                 appLimitText = existing?.limitMinutes?.toString() ?: "60"
                             },
                             onRemove = { item ->
-                                appLimits = appLimits.filterNot { it.processName.equals(item.processName, true) }
-                                persistCurrentDraft("Лимит удалён из черновика на телефоне. На ПК он пока не изменён.")
+                                val next = appLimits.filterNot { it.processName.equals(item.processName, true) }
+                                appLimits = next
+                                persistCurrentDraft("Лимит удалён из черновика на телефоне. На ПК он пока не изменён.", next)
                             },
                             statusMessage = statusMessage
                         )
@@ -334,8 +338,9 @@ private fun ParentScreen(context: Context) {
                                 statusMessage = "Лимит приложения должен быть от 1 до 1440 минут."
                             } else {
                                 val newItem = AppLimitDraft(app.processName, minutes, app.name)
-                                appLimits = appLimits.filterNot { it.processName.equals(app.processName, true) } + newItem
-                                persistCurrentDraft("Лимит для «${app.name}» сохранён на телефоне. На ПК он пока не применён.")
+                                val next = appLimits.filterNot { it.processName.equals(app.processName, true) } + newItem
+                                appLimits = next
+                                persistCurrentDraft("Лимит для «${app.name}» сохранён на телефоне. На ПК он пока не применён.", next)
                                 selectedApp = null
                             }
                         }
