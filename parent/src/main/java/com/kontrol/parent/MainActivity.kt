@@ -137,7 +137,7 @@ private fun ParentScreen(context: Context) {
         }
     }
 
-    fun saveDraft(showMessage: Boolean = true) {
+    fun saveCurrentDraft(showMessage: Boolean = true) {
         val device = selected ?: return
         val value = overallLimitText.toIntOrNull()
         if (value == null || value !in 0..1440) {
@@ -146,7 +146,7 @@ private fun ParentScreen(context: Context) {
         }
         scope.launch {
             withContext(Dispatchers.IO) {
-                saveDraft(context, device.id, ParentDraft(value, appLimits))
+                persistDraft(context, device.id, ParentDraft(value, appLimits))
             }
             if (showMessage) {
                 statusMessage = "Сохранено на телефоне. Для применения потребуется обновление и подключение Kontrol Kids."
@@ -170,10 +170,11 @@ private fun ParentScreen(context: Context) {
                 .background(Brush.linearGradient(listOf(BackgroundTop, Color(0xFF10243A), BackgroundBottom)))
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (selected == null || page == ParentPage.DEVICES) {
                     ParentBrand()
                     DevicesContent(
+                        modifier = Modifier.weight(1f),
                         devices = devices,
                         scanning = scanning,
                         message = message,
@@ -219,21 +220,23 @@ private fun ParentScreen(context: Context) {
                     ConnectionNotice()
                     when (page) {
                         ParentPage.OVERVIEW -> OverviewContent(
+                            modifier = Modifier.weight(1f),
                             overallLimitText = overallLimitText,
                             onOverallLimitChange = { overallLimitText = it },
-                            onSaveOverall = { saveDraft() },
+                            onSaveOverall = { saveCurrentDraft() },
                             statusMessage = statusMessage
                         )
                         ParentPage.LIMITS -> LimitsContent(
+                            modifier = Modifier.weight(1f),
                             appLimits = appLimits,
                             onAdd = { showAddDialog = true },
                             onRemove = { item ->
                                 appLimits = appLimits.filterNot { it.processName.equals(item.processName, true) }
-                                saveDraft()
+                                saveCurrentDraft()
                             },
                             statusMessage = statusMessage
                         )
-                        ParentPage.STATS -> StatsContent()
+                        ParentPage.STATS -> StatsContent(Modifier.weight(1f))
                         else -> Unit
                     }
 
@@ -302,7 +305,7 @@ private fun ParentScreen(context: Context) {
                             appLimits.any { it.processName.equals(process, true) } -> statusMessage = "Для этого приложения лимит уже добавлен."
                             else -> {
                                 appLimits = appLimits + AppLimitDraft(process, minutes)
-                                saveDraft(showMessage = false)
+                                saveCurrentDraft(showMessage = false)
                                 statusMessage = "Лимит сохранён как черновик на телефоне. Он ещё не применён к ПК."
                                 newProcessName = ""
                                 newAppLimitText = "60"
@@ -340,6 +343,7 @@ private fun ParentBrand() {
 
 @Composable
 private fun DevicesContent(
+    modifier: Modifier,
     devices: List<ChildDevice>,
     scanning: Boolean,
     message: String,
@@ -433,12 +437,13 @@ private fun ConnectionNotice() {
 
 @Composable
 private fun OverviewContent(
+    modifier: Modifier,
     overallLimitText: String,
     onOverallLimitChange: (String) -> Unit,
     onSaveOverall: () -> Unit,
     statusMessage: String
 ) {
-    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Surface(
                 color = Color(0x332D705E),
@@ -485,12 +490,13 @@ private fun OverviewContent(
 
 @Composable
 private fun LimitsContent(
+    modifier: Modifier,
     appLimits: List<AppLimitDraft>,
     onAdd: () -> Unit,
     onRemove: (AppLimitDraft) -> Unit,
     statusMessage: String
 ) {
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Лимиты приложений", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
@@ -542,8 +548,8 @@ private fun LimitsContent(
 }
 
 @Composable
-private fun StatsContent() {
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+private fun StatsContent(modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Статистика использования", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
         Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -598,7 +604,7 @@ private fun loadDraft(context: Context, deviceId: String): ParentDraft {
     }.getOrElse { ParentDraft() }
 }
 
-private fun saveDraft(context: Context, deviceId: String, draft: ParentDraft) {
+private fun persistDraft(context: Context, deviceId: String, draft: ParentDraft) {
     val appsJson = JSONArray()
     draft.appLimits.forEach { item ->
         appsJson.put(JSONObject().put("processName", item.processName).put("limitMinutes", item.limitMinutes))
