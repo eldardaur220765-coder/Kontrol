@@ -1,19 +1,25 @@
-# ParentControl
+# Kontrol
 
 Android parental-control application. A single APK is installed on the child's phone; parent settings are protected by a PIN created during first-run setup.
 
-## Current baseline
+## Implemented
 
-- Kotlin + Jetpack Compose
-- First-run parent PIN creation and confirmation
-- PIN verification before opening the control dashboard
-- Glass-inspired dark interface
-- Dashboard sections prepared for app controls, screen-time limits, and usage statistics
+- Kotlin + Jetpack Compose interface with a dark glass-inspired design.
+- Parent PIN creation and verification. PIN is stored as a salted PBKDF2-HMAC-SHA256 hash.
+- Initial setup wizard.
+- Installed-app and game list.
+- Per-app blocking after the parent explicitly enables the Kontrol Accessibility Service in Android settings.
+- Per-app daily usage limits, enforced by the same user-enabled service while it remains enabled.
+- Today's total foreground usage and per-app usage statistics through Android Usage Access.
+- Local-only settings and usage counters; no activity history or app launches log is uploaded.
+
+## Android permissions and limitations
+
+- Usage statistics require granting **Usage Access** in Android settings.
+- App blocking and daily limits require explicitly enabling the **Kontrol Accessibility Service**. Android users can disable that service in system settings; it is not tamper-proof parental supervision.
+- Per-app network blocking is not implemented in the standard APK build. Android does not expose a normal app-level switch for that; it requires a VPN firewall or managed device-owner deployment.
+- Strong app suspension and device-wide restrictions require Device Owner / managed-device provisioning.
 
 ## Build
 
-The GitHub Actions workflow builds a debug APK on pushes and pull requests.
-
-## Android limitations
-
-Usage statistics require the user to grant Usage Access in Android settings. Strong app restrictions depend on Android version, device policy mode, and system permissions; the app must not claim to enforce restrictions that Android does not permit.
+GitHub Actions builds a debug APK and publishes it as the `ParentControl-debug` workflow artifact. The workflow downloads files using the GitHub API because this repository uses SHA-256 Git object IDs, which are incompatible with the stock Git checkout action in the current runner.
