@@ -106,13 +106,14 @@ internal sealed class LanDiscoveryResponder : IDisposable
             {
                 using var document = JsonDocument.Parse(received.Buffer);
                 var root = document.RootElement;
+
                 if (!root.TryGetProperty("type", out var typeValue) ||
                     typeValue.ValueKind != JsonValueKind.String ||
                     typeValue.GetString() != RequestType)
                     continue;
 
-                if (!root.TryGetProperty("protocolVersion", out var versionValue) ||
-                    !versionValue.TryGetInt32(out var requestVersion) ||
+                // Parent builds have used both JSON naming conventions.
+                if (!TryReadProtocolVersion(root, out var requestVersion) ||
                     requestVersion != ProtocolVersion)
                     continue;
 
@@ -124,14 +125,31 @@ internal sealed class LanDiscoveryResponder : IDisposable
                 if (string.IsNullOrWhiteSpace(nonce) || nonce.Length > 64)
                     continue;
 
+                var computerName = Environment.MachineName;
                 var response = JsonSerializer.SerializeToUtf8Bytes(new
                 {
                     type = ResponseType,
+                    message_type = ResponseType,
                     protocolVersion = ProtocolVersion,
+                    protocol_version = ProtocolVersion,
                     nonce,
+                    scan_nonce = nonce,
+
+                    // Include both naming styles so existing Parent APK builds
+                    // can read the same discovery response.
+                    installation_id = _deviceId,
+                    device_id = _deviceId,
                     deviceId = _deviceId,
-                    deviceName = Environment.MachineName,
-                    appVersion = AppVersion
+                    id = _deviceId,
+
+                    computer_name = computerName,
+                    device_name = computerName,
+                    deviceName = computerName,
+                    name = computerName,
+
+                    app_version = AppVersion,
+                    appVersion = AppVersion,
+                    version = AppVersion
                 });
 
                 await listener.SendAsync(response, received.RemoteEndPoint, cancellationToken)
@@ -158,6 +176,20 @@ internal sealed class LanDiscoveryResponder : IDisposable
                 // A reply may fail when the sender leaves the network.
             }
         }
+    }
+
+    private static bool TryReadProtocolVersion(JsonElement root, out int version)
+    {
+        foreach (var propertyName in new[] { "protocolVersion", "protocol_version", "protocol" })
+        {
+            if (root.TryGetProperty(propertyName, out var value) &&
+                value.ValueKind == JsonValueKind.Number &&
+                value.TryGetInt32(out version))
+                return true;
+        }
+
+        version = 0;
+        return false;
     }
 
     public void Dispose() => Stop();
