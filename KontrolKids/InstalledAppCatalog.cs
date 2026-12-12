@@ -69,11 +69,15 @@ internal static class InstalledAppCatalog
         }
 
         // Include Start Menu applications which do not register an Uninstall entry.
+        var knownProcesses = new HashSet<string>(
+            byId.Values.Where(app => !string.IsNullOrWhiteSpace(app.ProcessName)).Select(app => app.ProcessName),
+            StringComparer.OrdinalIgnoreCase);
         foreach (var item in shortcutTargets)
         {
             var processName = Path.GetFileNameWithoutExtension(item.Value);
             if (string.IsNullOrWhiteSpace(processName) || IsWindowsComponent(processName)) continue;
-            var id = "shortcut|" + item.Key;
+            if (!knownProcesses.Add(processName)) continue;
+            var id = "shortcut|" + Normalize(item.Key);
             byId.TryAdd(id, new InstalledAppInfo(id, item.Key, processName, "", ""));
         }
 
