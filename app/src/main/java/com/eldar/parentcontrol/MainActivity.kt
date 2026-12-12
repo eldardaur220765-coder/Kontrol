@@ -385,6 +385,18 @@ private fun AppsControlScreen(context: Context) {
     var drafts by remember { mutableStateOf(emptyMap<String, String>()) }
     var serviceEnabled by remember { mutableStateOf(isBlockingServiceEnabled(context)) }
     var message by remember { mutableStateOf<String?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                serviceEnabled = isBlockingServiceEnabled(context)
+                apps = loadInstalledApps(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(Unit) {
         apps = loadInstalledApps(context)
@@ -543,6 +555,15 @@ private fun UsageStatisticsScreen(context: Context) {
         rows = loadTodayUsage(context)
         totalMillis = loadTodayTotalUsage(context)
         refreshedAt = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refresh()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(Unit) { refresh() }
