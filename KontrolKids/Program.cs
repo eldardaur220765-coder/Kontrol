@@ -155,7 +155,7 @@ public sealed class MainWindow : Window
         root.Children.Add(tabs);
 
         var footerDock = new DockPanel();
-        footerDock.Children.Add(Txt("Kontrol Kids · 0.1.1", 11, MutedBrush, dock: Dock.Right));
+        footerDock.Children.Add(Txt("Kontrol Kids · 0.2.0", 11, MutedBrush, dock: Dock.Right));
         _footer = Txt("Готово к отслеживанию", 11, MutedBrush);
         footerDock.Children.Add(_footer);
         var footer = Card(footerDock, 10, new Thickness(12, 8, 12, 8));
