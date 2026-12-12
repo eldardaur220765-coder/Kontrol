@@ -3,6 +3,7 @@ package com.eldar.parentcontrol
 import android.app.AppOpsManager
 import android.app.usage.UsageStats
 import android.app.usage.UsageStatsManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -52,7 +53,9 @@ import java.util.Locale
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
-private val Context.dataStore by preferencesDataStore(name = "parent_control")
+internal val Context.dataStore by preferencesDataStore(name = "parent_control")
+internal val BLOCKED_PACKAGES_KEY = stringPreferencesKey("blocked_packages")
+internal val APP_LIMITS_KEY = stringPreferencesKey("app_limits")
 private val PIN_HASH = stringPreferencesKey("pin_hash")
 private val PIN_SALT = stringPreferencesKey("pin_salt")
 private val SETUP_DONE = stringPreferencesKey("setup_done")
@@ -217,7 +220,7 @@ private fun SetupWizard(context: Context, onFinish: () -> Unit) {
     val descriptions = listOf(
         "Сейчас настроим ParentControl. PIN-код уже создан. Все параметры будут храниться на этом телефоне.",
         "В разделе «Приложения» можно будет просматривать установленные приложения. Возможности ограничения запуска зависят от версии Android и режима управления устройством.",
-        "В следующем разделе настройки можно будет задать правила экранного времени. На этом этапе мы подготовим приложение и необходимые системные разрешения.",
+        "Для ограничений приложений и дневных лимитов потребуется включить службу специальных возможностей ParentControl. Она будет отправлять выбранные приложения на главный экран и учитывать время их использования, пока включена.",
         "ParentControl покажет только общее время использования телефона и время в каждом приложении или игре — без журнала запусков и расписания активности.",
         "Для статистики Android требует отдельно включить «Доступ к истории использования». Это системное разрешение можно выдать сейчас или позже в настройках телефона.",
         "Первоначальная настройка завершена. Откройте статистику и предоставьте Usage Access, чтобы увидеть реальные данные."
@@ -229,9 +232,13 @@ private fun SetupWizard(context: Context, onFinish: () -> Unit) {
         Text(descriptions[step], color = Muted)
         if (step == 4) {
             OutlinedButton(
+                onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Открыть специальные возможности") }
+            OutlinedButton(
                 onClick = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Открыть настройки Usage Access") }
+            ) { Text("Открыть Usage Access для статистики") }
         }
         if (step == titles.lastIndex) {
             Button(onClick = onFinish, modifier = Modifier.fillMaxWidth()) { Text("Завершить настройку") }
@@ -243,6 +250,35 @@ private fun SetupWizard(context: Context, onFinish: () -> Unit) {
 }
 
 private data class AppUsageRow(val label: String, val packageName: String, val millis: Long)
+private data class InstalledAppRow(val label: String, val packageName: String)
+
+private fun loadInstalledApps(context: Context): List<InstalledAppRow> {
+    return context.packageManager.getInstalledApplications(0)
+        .asSequence()
+        .filter { it.packageName != context.packageName }
+        .filter { context.packageManager.getLaunchIntentForPackage(it.packageName) != null }
+        .map { InstalledAppRow(context.packageManager.getApplicationLabel(it).toString(), it.packageName) }
+        .sortedBy { it.label.lowercase(Locale.getDefault()) }
+        .toList()
+}
+
+private fun isBlockingServiceEnabled(context: Context): Boolean {
+    val enabled = Settings.Secure.getString(
+        context.contentResolver,
+        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+    ) ?: return false
+    return enabled.split(':').any { item ->
+        ComponentName.unflattenFromString(item)?.className == AppBlockingService::class.java.name
+    }
+}
+
+private fun parseAppLimits(raw: String?): Map<String, Int> =
+    raw?.lineSequence()?.mapNotNull { line ->
+        val separator = line.lastIndexOf('=')
+        if (separator <= 0) return@mapNotNull null
+        val minutes = line.substring(separator + 1).toIntOrNull() ?: return@mapNotNull null
+        line.substring(0, separator) to minutes.coerceIn(0, 1440)
+    }?.toMap() ?: emptyMap()
 
 private fun hasUsageAccess(context: Context): Boolean {
     val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
@@ -332,16 +368,165 @@ private fun DashboardScreen(context: Context) {
                         Text("Статистика использования", color = Muted)
                     }
                 }
-                1 -> GlassCard {
-                    Text("Приложения и игры", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                    Text("Список приложений и доступные системные ограничения будут добавлены следующим этапом. Android ограничивает возможности обычного приложения по управлению другими приложениями.", color = Muted)
-                }
+                1 -> AppsControlScreen(context)
                 2 -> UsageStatisticsScreen(context)
-                else -> GlassCard {
-                    Text("Настройки", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                    Text("Родительский PIN-код создан. Изменение PIN и дополнительные параметры безопасности будут добавлены следующим этапом.", color = Muted)
+                else -> SettingsScreen(context)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppsControlScreen(context: Context) {
+    val scope = rememberCoroutineScope()
+    var apps by remember { mutableStateOf(emptyList<InstalledAppRow>()) }
+    var blocked by remember { mutableStateOf(emptySet<String>()) }
+    var limits by remember { mutableStateOf(emptyMap<String, Int>()) }
+    var drafts by remember { mutableStateOf(emptyMap<String, String>()) }
+    var serviceEnabled by remember { mutableStateOf(isBlockingServiceEnabled(context)) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        apps = loadInstalledApps(context)
+        val prefs = context.dataStore.data.first()
+        blocked = prefs[BLOCKED_PACKAGES_KEY]?.lineSequence()?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+        limits = parseAppLimits(prefs[APP_LIMITS_KEY])
+        serviceEnabled = isBlockingServiceEnabled(context)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GlassCard {
+            Text("Ограничения приложений", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            Text(
+                if (serviceEnabled) "Служба ограничений включена. Выбранные приложения будут закрываться возвратом на главный экран."
+                else "Чтобы блокировки и дневные лимиты работали, включите службу ParentControl в системных настройках специальных возможностей.",
+                color = Muted
+            )
+            Button(
+                onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (serviceEnabled) "Настройки службы" else "Включить службу ограничений") }
+            Text("Блокировки действуют, пока служба включена. Пользователь устройства может отключить её в системных настройках Android.", color = Color(0xFF8196AE), fontSize = 11.sp)
+        }
+
+        if (message != null) {
+            Text(message!!, color = Color(0xFFFFB8A8), fontSize = 12.sp)
+        }
+
+        Text("Приложения и игры (${apps.size})", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+        apps.forEach { app ->
+            GlassCard {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(app.label, color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text(app.packageName, color = Color(0xFF8196AE), fontSize = 10.sp)
+                    }
+                    Switch(
+                        checked = app.packageName in blocked,
+                        onCheckedChange = { enabled ->
+                            val updated = if (enabled) blocked + app.packageName else blocked - app.packageName
+                            blocked = updated
+                            scope.launch {
+                                context.dataStore.edit { prefs ->
+                                    prefs[BLOCKED_PACKAGES_KEY] = updated.sorted().joinToString("\n")
+                                }
+                            }
+                        }
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = drafts[app.packageName] ?: (limits[app.packageName]?.toString() ?: ""),
+                        onValueChange = { value ->
+                            if (value.length <= 4 && value.all(Char::isDigit)) {
+                                drafts = drafts + (app.packageName to value)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Лимит в минутах") },
+                        placeholder = { Text("Без лимита") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                    Button(onClick = {
+                        val raw = drafts[app.packageName].orEmpty()
+                        val minutes = raw.toIntOrNull()
+                        if (minutes == null || minutes !in 1..1440) {
+                            message = "Укажите лимит от 1 до 1440 минут. Для снятия лимита оставьте поле пустым и нажмите «Снять»."
+                        } else {
+                            val updated = limits + (app.packageName to minutes)
+                            limits = updated
+                            message = null
+                            scope.launch {
+                                context.dataStore.edit { prefs ->
+                                    prefs[APP_LIMITS_KEY] = updated.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" }
+                                }
+                            }
+                        }
+                    }) { Text("Сохранить") }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = {
+                        val updated = limits - app.packageName
+                        limits = updated
+                        drafts = drafts - app.packageName
+                        message = null
+                        scope.launch {
+                            context.dataStore.edit { prefs ->
+                                prefs[APP_LIMITS_KEY] = updated.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" }
+                            }
+                        }
+                    }) { Text("Снять лимит") }
+                }
+                val minutes = limits[app.packageName]
+                if (minutes != null) {
+                    Text("Дневной лимит: $minutes мин", color = Accent, fontSize = 12.sp)
                 }
             }
+        }
+        if (apps.isEmpty()) {
+            GlassCard { Text("Не удалось получить список приложений.", color = Muted) }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(context: Context) {
+    val usageAccess = hasUsageAccess(context)
+    val accessibilityEnabled = isBlockingServiceEnabled(context)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GlassCard {
+            Text("Системные разрешения", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Статистика использования", color = Muted)
+                Text(if (usageAccess) "Включено" else "Не выдано", color = if (usageAccess) Accent else Color(0xFFFFB8A8))
+            }
+            Button(onClick = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Настроить Usage Access")
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Служба ограничений", color = Muted)
+                Text(if (accessibilityEnabled) "Включена" else "Выключена", color = if (accessibilityEnabled) Accent else Color(0xFFFFB8A8))
+            }
+            OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Настроить специальные возможности")
+            }
+        }
+        GlassCard {
+            Text("Защита PIN-кодом", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("Доступ к панели управления защищён PIN-кодом. При выходе из приложения панель снова блокируется.", color = Muted)
+        }
+        GlassCard {
+            Text("Интернет", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("Ограничение мобильного интернета для отдельных приложений недоступно обычному APK без VPN-профиля или режима владельца устройства. В этой версии такая функция не включается.", color = Muted)
         }
     }
 }
