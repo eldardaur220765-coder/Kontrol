@@ -84,7 +84,6 @@ public sealed class MainWindow : Window
 
         RefreshAppLimits();
         RefreshDashboard();
-        _initializing = false;
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => Tick();
