@@ -119,6 +119,6 @@ internal object LanDiscovery {
                 // An interface may disappear while the phone roams between Wi-Fi access points.
             }
         }
-        addresses
+        return addresses
     }
 }
