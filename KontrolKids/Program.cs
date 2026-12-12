@@ -62,11 +62,14 @@ public sealed class MainWindow : Window
     private Button _saveOverallButton = null!;
     private DataGrid _limitsGrid = null!;
     private CheckBox _startupCheck = null!;
+    private CheckBox _discoveryCheck = null!;
+    private LanDiscoveryResponder _discoveryResponder = null!;
 
     public MainWindow()
     {
         _statePath = Path.Combine(_dataDirectory, "state.json");
         _state = LoadState();
+        _discoveryResponder = new LanDiscoveryResponder(_state.DeviceId);
         Title = "Kontrol Kids";
         Width = 1160;
         Height = 780;
@@ -87,7 +90,9 @@ public sealed class MainWindow : Window
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => Tick();
         _timer.Start();
-        Closed += (_, _) => { _timer.Stop(); SaveState(); };
+        if (_state.LanDiscoveryEnabled && !_discoveryResponder.Start(out var discoveryError))
+            _footer.Text = "Поиск по локальной сети недоступен: " + discoveryError;
+        Closed += (_, _) => { _timer.Stop(); _discoveryResponder.Dispose(); SaveState(); };
     }
 
     private UIElement BuildInterface()
@@ -134,7 +139,7 @@ public sealed class MainWindow : Window
         root.Children.Add(tabs);
 
         var footerDock = new DockPanel();
-        footerDock.Children.Add(Txt("Kontrol Kids · 0.1.0", 11, MutedBrush, dock: Dock.Right));
+        footerDock.Children.Add(Txt("Kontrol Kids · 0.1.1", 11, MutedBrush, dock: Dock.Right));
         _footer = Txt("Готово к отслеживанию", 11, MutedBrush);
         footerDock.Children.Add(_footer);
         var footer = Card(footerDock, 10, new Thickness(12, 8, 12, 8));
@@ -254,6 +259,23 @@ public sealed class MainWindow : Window
         var startupCard = Card(startupPanel, 14, new Thickness(18));
         startupCard.Margin = new Thickness(0, 14, 0, 0);
         panel.Children.Add(startupCard);
+
+        var discoveryPanel = new StackPanel();
+        discoveryPanel.Children.Add(Txt("Поиск с телефона родителя", 14, TextBrush, FontWeights.SemiBold));
+        discoveryPanel.Children.Add(Txt("Когда функция включена, Kontrol Kids отвечает на запросы обнаружения только в локальной сети. Передаются имя компьютера и версия приложения; управление компьютером этим ответом не предоставляется.", 11, MutedBrush));
+        _discoveryCheck = new CheckBox
+        {
+            Content = "Разрешить Kontrol Parent находить этот компьютер по Wi-Fi",
+            IsChecked = _state.LanDiscoveryEnabled,
+            Foreground = TextBrush,
+            Margin = new Thickness(0, 12, 0, 0)
+        };
+        _discoveryCheck.Checked += DiscoveryChanged;
+        _discoveryCheck.Unchecked += DiscoveryChanged;
+        discoveryPanel.Children.Add(_discoveryCheck);
+        var discoveryCard = Card(discoveryPanel, 14, new Thickness(18));
+        discoveryCard.Margin = new Thickness(0, 14, 0, 0);
+        panel.Children.Add(discoveryCard);
 
         var note = Txt("Важно: это первая Windows-версия. Сбор статистики и лимиты работают, пока Kontrol Kids запущен. Программа не является системной службой и не может гарантировать блокировку при закрытии приложения, использовании другой учётной записи или удалении. Родительский PIN защищает настройки внутри программы, но не заменяет отдельную учётную запись Windows.", 12, MutedBrush);
         note.TextWrapping = TextWrapping.Wrap;
@@ -427,6 +449,7 @@ public sealed class MainWindow : Window
         _overallLimit.IsEnabled = _parentMode;
         _limitsGrid.IsReadOnly = !_parentMode;
         _savePinButton.IsEnabled = _parentMode || !HasParentPin();
+        _discoveryCheck.IsEnabled = _parentMode;
         _pinStatus.Text = HasParentPin()
             ? (_parentMode ? "Родительский режим открыт. Здесь можно изменить PIN." : "PIN настроен. Для изменения лимитов откройте родительский режим в верхней части окна.")
             : "Родительский PIN ещё не создан. Создайте его перед настройкой ограничений.";
@@ -494,6 +517,40 @@ public sealed class MainWindow : Window
         }
     }
 
+    private void DiscoveryChanged(object sender, RoutedEventArgs e)
+    {
+        if (_initializing || !_parentMode) return;
+
+        var enabled = _discoveryCheck.IsChecked == true;
+        if (enabled)
+        {
+            if (!_discoveryResponder.Start(out var error))
+            {
+                _state.LanDiscoveryEnabled = false;
+                _initializing = true;
+                _discoveryCheck.IsChecked = false;
+                _initializing = false;
+                MessageBox.Show(
+                    "Не удалось включить обнаружение в локальной сети: " + error,
+                    "Kontrol Kids",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                _footer.Text = "Обнаружение в локальной сети выключено.";
+                SaveState();
+                return;
+            }
+            _state.LanDiscoveryEnabled = true;
+            _footer.Text = "Компьютер виден для поиска в локальной сети.";
+        }
+        else
+        {
+            _state.LanDiscoveryEnabled = false;
+            _discoveryResponder.Stop();
+            _footer.Text = "Поиск этого компьютера с телефона выключен.";
+        }
+        SaveState();
+    }
+
     private LocalState LoadState()
     {
         try
@@ -503,6 +560,7 @@ public sealed class MainWindow : Window
             var value = JsonSerializer.Deserialize<LocalState>(File.ReadAllText(_statePath)) ?? new LocalState();
             value.AppUsageSeconds = new Dictionary<string, int>(value.AppUsageSeconds ?? new(), StringComparer.OrdinalIgnoreCase);
             value.AppLimitsMinutes = new Dictionary<string, int>(value.AppLimitsMinutes ?? new(), StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrWhiteSpace(value.DeviceId)) value.DeviceId = Guid.NewGuid().ToString("N");
             value.OverallLimitMinutes = Math.Clamp(value.OverallLimitMinutes, 0, 1440);
             if (value.DateKey != DateTime.Today.ToString("yyyy-MM-dd"))
             {
@@ -660,6 +718,8 @@ public sealed class LocalState
     public string DateKey { get; set; } = DateTime.Today.ToString("yyyy-MM-dd");
     public int TotalUsageSeconds { get; set; }
     public int OverallLimitMinutes { get; set; } = 180;
+    public string DeviceId { get; set; } = Guid.NewGuid().ToString("N");
+    public bool LanDiscoveryEnabled { get; set; } = true;
     public Dictionary<string, int> AppUsageSeconds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, int> AppLimitsMinutes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string? ParentPinSalt { get; set; }

@@ -1,4 +1,4 @@
-# Kontrol Kids for Windows — 0.1.0
+# Kontrol Kids for Windows — 0.1.1
 
 The Windows child-side companion for Kontrol.
 
@@ -27,3 +27,14 @@ GitHub Actions publishes a self-contained Windows x64 executable as the `Kontrol
 ```powershell
 dotnet publish .\KontrolKids\KontrolKids.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o .\publish\KontrolKids
 ```
+
+
+## Local network discovery
+
+The child app can be found by Kontrol Parent on the same local network while the Windows app is running and the visible setting **Allow Kontrol Parent to find this computer** is enabled.
+
+- The Windows client listens for discovery datagrams on UDP port 43821.
+- It answers only valid `kontrol_discover` requests with the matching protocol version and scan nonce.
+- The response contains a stable random installation ID, the Windows computer name, and app version.
+- It does not expose usage statistics, accept remote commands, or create a remote-control session.
+- The setting can be disabled in the child app's visible Settings tab. Windows Firewall may ask to allow the app on private networks.
