@@ -350,7 +350,7 @@ private fun DevicesContent(
     onScan: () -> Unit,
     onSelect: (ChildDevice) -> Unit
 ) {
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(
             color = Panel,
             shape = RoundedCornerShape(22.dp),
