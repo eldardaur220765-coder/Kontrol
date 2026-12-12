@@ -6,6 +6,7 @@ import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
@@ -253,9 +254,13 @@ private data class AppUsageRow(val label: String, val packageName: String, val m
 private data class InstalledAppRow(val label: String, val packageName: String)
 
 private fun loadInstalledApps(context: Context): List<InstalledAppRow> {
+    // Only list user-installed apps. System apps (Settings, launcher, System UI,
+    // keyboard, permission controller, etc.) must never be selectable for blocking.
+    val protectedFlags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
     return context.packageManager.getInstalledApplications(0)
         .asSequence()
         .filter { it.packageName != context.packageName }
+        .filter { (it.flags and protectedFlags) == 0 }
         .filter { context.packageManager.getLaunchIntentForPackage(it.packageName) != null }
         .map { InstalledAppRow(context.packageManager.getApplicationLabel(it).toString(), it.packageName) }
         .sortedBy { it.label.lowercase(Locale.getDefault()) }
