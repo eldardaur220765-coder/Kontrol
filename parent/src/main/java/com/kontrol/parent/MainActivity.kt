@@ -12,8 +12,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
@@ -24,11 +31,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -39,6 +49,15 @@ import java.util.UUID
 
 private const val DISCOVERY_PORT = 43821
 private const val PROTOCOL_VERSION = 1
+private const val PREFERENCES_NAME = "kontrol_parent_drafts"
+
+private val BackgroundTop = Color(0xFF07111F)
+private val BackgroundBottom = Color(0xFF17213B)
+private val Panel = Color(0xDD172A40)
+private val PanelBorder = Color(0x444F7295)
+private val Accent = Color(0xFF91C8FF)
+private val Mint = Color(0xFF75E0C1)
+private val Muted = Color(0xFFB8C7D9)
 
 data class ChildDevice(
     val id: String,
@@ -46,6 +65,26 @@ data class ChildDevice(
     val address: String,
     val version: String
 )
+
+data class AppLimitDraft(
+    val processName: String,
+    val limitMinutes: Int
+) {
+    val displayName: String
+        get() = processName.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+}
+
+private data class ParentDraft(
+    val overallLimitMinutes: Int = 180,
+    val appLimits: List<AppLimitDraft> = emptyList()
+)
+
+private enum class ParentPage(val title: String) {
+    DEVICES("Устройства"),
+    OVERVIEW("Обзор"),
+    LIMITS("Лимиты"),
+    STATS("Статистика")
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,14 +98,32 @@ private fun ParentScreen(context: Context) {
     val scope = rememberCoroutineScope()
     var devices by remember { mutableStateOf<List<ChildDevice>>(emptyList()) }
     var scanning by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("Нажмите «Найти компьютеры», чтобы обнаружить Kontrol Kids в вашей Wi-Fi сети.") }
+    var message by remember {
+        mutableStateOf("Нажмите «Найти компьютеры», чтобы обнаружить Kontrol Kids в вашей Wi-Fi сети.")
+    }
     var selected by remember { mutableStateOf<ChildDevice?>(null) }
+    var page by remember { mutableStateOf(ParentPage.DEVICES) }
+    var overallLimitText by remember { mutableStateOf("180") }
+    var appLimits by remember { mutableStateOf<List<AppLimitDraft>>(emptyList()) }
+    var statusMessage by remember { mutableStateOf("") }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var newProcessName by remember { mutableStateOf("") }
+    var newAppLimitText by remember { mutableStateOf("60") }
+
+    LaunchedEffect(selected?.id) {
+        val device = selected ?: return@LaunchedEffect
+        val draft = withContext(Dispatchers.IO) { loadDraft(context, device.id) }
+        overallLimitText = draft.overallLimitMinutes.toString()
+        appLimits = draft.appLimits
+        statusMessage = "Черновики загружены с этого телефона. Они ещё не отправлены на компьютер."
+    }
 
     fun scan() {
         if (scanning) return
         scanning = true
         devices = emptyList()
         selected = null
+        page = ParentPage.DEVICES
         message = "Поиск устройств в локальной сети…"
         scope.launch {
             val result = withContext(Dispatchers.IO) { discoverDevices(context) }
@@ -75,106 +132,484 @@ private fun ParentScreen(context: Context) {
             message = if (result.isEmpty()) {
                 "Компьютеры не найдены. Проверьте, что Kontrol Kids запущен, поиск разрешён в его настройках, а оба устройства подключены к одной Wi-Fi сети."
             } else {
-                "Найдено устройств: ${result.size}. Выберите компьютер для просмотра сведений."
+                "Найдено устройств: ${result.size}. Выберите компьютер для управления."
+            }
+        }
+    }
+
+    fun saveDraft(showMessage: Boolean = true) {
+        val device = selected ?: return
+        val value = overallLimitText.toIntOrNull()
+        if (value == null || value !in 0..1440) {
+            statusMessage = "Введите общий лимит от 0 до 1440 минут. Ноль отключает лимит."
+            return
+        }
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                saveDraft(context, device.id, ParentDraft(value, appLimits))
+            }
+            if (showMessage) {
+                statusMessage = "Сохранено на телефоне. Для применения потребуется обновление и подключение Kontrol Kids."
             }
         }
     }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Color(0xFF91C8FF),
-            secondary = Color(0xFF75E0C1),
-            background = Color(0xFF07111F),
-            surface = Color(0xFF14263A)
+            primary = Accent,
+            secondary = Mint,
+            background = BackgroundTop,
+            surface = Color(0xFF14263A),
+            onPrimary = Color(0xFF07111F),
+            onSurface = Color.White
         )
     ) {
         Box(
-            Modifier.fillMaxSize().background(
-                Brush.linearGradient(listOf(Color(0xFF07111F), Color(0xFF10243A), Color(0xFF17213B)))
-            ).padding(20.dp)
+            Modifier
+                .fillMaxSize()
+                .background(Brush.linearGradient(listOf(BackgroundTop, Color(0xFF10243A), BackgroundBottom)))
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Default.Wifi, null, tint = Color(0xFF91C8FF), modifier = Modifier.size(34.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("KONTROL PARENT", color = Color(0xFF91C8FF), fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                        Text("Родительский контроль", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (selected == null || page == ParentPage.DEVICES) {
+                    ParentBrand()
+                    DevicesContent(
+                        devices = devices,
+                        scanning = scanning,
+                        message = message,
+                        onScan = { scan() },
+                        onSelect = {
+                            selected = it
+                            page = ParentPage.OVERVIEW
+                            statusMessage = ""
+                        }
+                    )
+                } else {
+                    val device = selected!!
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = {
+                            selected = null
+                            page = ParentPage.DEVICES
+                            statusMessage = ""
+                        }) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "К списку устройств", tint = Accent)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                device.name,
+                                color = Color.White,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text("${device.address} · Kontrol Kids ${device.version}", color = Muted, fontSize = 11.sp)
+                        }
+                        Surface(color = Color(0x332D705E), shape = RoundedCornerShape(20.dp)) {
+                            Text(
+                                "Найден",
+                                color = Mint,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
-                    Surface(color = Color(0x332D4560), shape = RoundedCornerShape(14.dp)) {
-                        Text("LAN", color = Color(0xFF75E0C1), modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), fontWeight = FontWeight.Bold)
+
+                    ConnectionNotice()
+                    when (page) {
+                        ParentPage.OVERVIEW -> OverviewContent(
+                            overallLimitText = overallLimitText,
+                            onOverallLimitChange = { overallLimitText = it },
+                            onSaveOverall = { saveDraft() },
+                            statusMessage = statusMessage
+                        )
+                        ParentPage.LIMITS -> LimitsContent(
+                            appLimits = appLimits,
+                            onAdd = { showAddDialog = true },
+                            onRemove = { item ->
+                                appLimits = appLimits.filterNot { it.processName.equals(item.processName, true) }
+                                saveDraft()
+                            },
+                            statusMessage = statusMessage
+                        )
+                        ParentPage.STATS -> StatsContent()
+                        else -> Unit
+                    }
+
+                    NavigationBar(containerColor = Color(0xCC0D1A2A), tonalElevation = 0.dp) {
+                        NavigationBarItem(
+                            selected = page == ParentPage.OVERVIEW,
+                            onClick = { page = ParentPage.OVERVIEW },
+                            icon = { Icon(Icons.Default.Home, contentDescription = null) },
+                            label = { Text("Обзор") },
+                            colors = navigationColors()
+                        )
+                        NavigationBarItem(
+                            selected = page == ParentPage.LIMITS,
+                            onClick = { page = ParentPage.LIMITS },
+                            icon = { Icon(Icons.Default.Apps, contentDescription = null) },
+                            label = { Text("Лимиты") },
+                            colors = navigationColors()
+                        )
+                        NavigationBarItem(
+                            selected = page == ParentPage.STATS,
+                            onClick = { page = ParentPage.STATS },
+                            icon = { Icon(Icons.Default.BarChart, contentDescription = null) },
+                            label = { Text("Статистика") },
+                            colors = navigationColors()
+                        )
                     }
                 }
+            }
+        }
 
+        if (showAddDialog) {
+            AlertDialog(
+                onDismissRequest = { showAddDialog = false },
+                title = { Text("Добавить ограничение") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "Укажите имя процесса Windows без .exe, например minecraft или roblox.",
+                            color = Muted,
+                            fontSize = 13.sp
+                        )
+                        OutlinedTextField(
+                            value = newProcessName,
+                            onValueChange = { newProcessName = it },
+                            label = { Text("Имя процесса") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = newAppLimitText,
+                            onValueChange = { newAppLimitText = it.filter(Char::isDigit).take(4) },
+                            label = { Text("Лимит в минутах") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val process = newProcessName.trim().removeSuffix(".exe").removeSuffix(".EXE")
+                        val minutes = newAppLimitText.toIntOrNull()
+                        when {
+                            process.isBlank() || process.any(Char::isWhitespace) -> statusMessage = "Введите корректное имя процесса без пробелов."
+                            minutes == null || minutes !in 1..1440 -> statusMessage = "Лимит приложения должен быть от 1 до 1440 минут."
+                            appLimits.any { it.processName.equals(process, true) } -> statusMessage = "Для этого приложения лимит уже добавлен."
+                            else -> {
+                                appLimits = appLimits + AppLimitDraft(process, minutes)
+                                saveDraft(showMessage = false)
+                                statusMessage = "Лимит сохранён как черновик на телефоне. Он ещё не применён к ПК."
+                                newProcessName = ""
+                                newAppLimitText = "60"
+                                showAddDialog = false
+                            }
+                        }
+                    }) { Text("Добавить") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAddDialog = false }) { Text("Отмена") }
+                },
+                containerColor = Color(0xFF172A40),
+                titleContentColor = Color.White,
+                textContentColor = Muted
+            )
+        }
+    }
+}
+
+@Composable
+private fun ParentBrand() {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(color = Color(0x332C6471), shape = RoundedCornerShape(15.dp)) {
+            Icon(Icons.Default.Wifi, contentDescription = null, tint = Accent, modifier = Modifier.padding(11.dp).size(28.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text("KONTROL PARENT", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+            Text("Родительский контроль", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+        Surface(color = Color(0x332D4560), shape = RoundedCornerShape(14.dp)) {
+            Text("LAN", color = Mint, modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp), fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun DevicesContent(
+    devices: List<ChildDevice>,
+    scanning: Boolean,
+    message: String,
+    onScan: () -> Unit,
+    onSelect: (ChildDevice) -> Unit
+) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(
+            color = Panel,
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, PanelBorder, RoundedCornerShape(22.dp))
+        ) {
+            Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                Text("Поиск устройств", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Найдите компьютер ребёнка с запущенным Kontrol Kids в той же локальной сети.",
+                    color = Muted,
+                    fontSize = 13.sp
+                )
+                Button(onClick = onScan, enabled = !scanning, modifier = Modifier.fillMaxWidth()) {
+                    if (scanning) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Default.Refresh, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (scanning) "Идёт поиск…" else "Найти компьютеры")
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (scanning) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    else Icon(
+                        if (devices.isEmpty()) Icons.Default.WifiOff else Icons.Default.Wifi,
+                        contentDescription = null,
+                        tint = if (devices.isEmpty()) Muted else Mint,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(message, color = Muted, fontSize = 11.sp)
+                }
+            }
+        }
+
+        Text("НАЙДЕННЫЕ КОМПЬЮТЕРЫ", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+        if (devices.isEmpty() && !scanning) {
+            Surface(color = Color(0x1AFFFFFF), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.Computer, contentDescription = null, tint = Color(0xFF7188A1), modifier = Modifier.size(38.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Text("Пока нет найденных устройств", color = Muted, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+            items(devices, key = { it.id }) { device ->
                 Surface(
-                    color = Color(0x332D4560),
-                    shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, Color(0x334F7295), RoundedCornerShape(22.dp))
+                    onClick = { onSelect(device) },
+                    color = Panel,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, PanelBorder, RoundedCornerShape(18.dp))
                 ) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Поиск устройств", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Найдите компьютер ребёнка с запущенным Kontrol Kids в той же локальной сети.", color = Color(0xFFB8C7D9), fontSize = 14.sp)
-                        Button(onClick = { scan() }, enabled = !scanning, modifier = Modifier.fillMaxWidth()) {
-                            if (scanning) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            else Icon(Icons.Default.Refresh, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (scanning) "Идёт поиск…" else "Найти компьютеры")
+                    Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Computer, contentDescription = null, tint = Accent, modifier = Modifier.size(30.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(device.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(device.address, color = Muted, fontSize = 12.sp)
+                            Text("Kontrol Kids ${device.version}", color = Mint, fontSize = 11.sp)
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (scanning) {
-                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                            } else if (devices.isEmpty()) {
-                                Icon(Icons.Default.WifiOff, null, tint = Color(0xFF91A6BC), modifier = Modifier.size(16.dp))
-                            } else {
-                                Icon(Icons.Default.Wifi, null, tint = Color(0xFF75E0C1), modifier = Modifier.size(16.dp))
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Text(message, color = Color(0xFF91A6BC), fontSize = 12.sp)
-                        }
-                    }
-                }
-
-                Text("НАЙДЕННЫЕ КОМПЬЮТЕРЫ", color = Color(0xFF91C8FF), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                if (devices.isEmpty() && !scanning) {
-                    Surface(color = Color(0x1AFFFFFF), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Default.Computer, null, tint = Color(0xFF7188A1), modifier = Modifier.size(38.dp))
-                            Spacer(Modifier.height(8.dp))
-                            Text("Пока нет подключённых устройств", color = Color(0xFFB8C7D9), fontWeight = FontWeight.Medium)
-                        }
-                    }
-                }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                    items(devices, key = { it.id }) { device ->
-                        Surface(
-                            onClick = { selected = device },
-                            color = if (selected?.id == device.id) Color(0x554B83B5) else Color(0x332D4560),
-                            shape = RoundedCornerShape(18.dp),
-                            modifier = Modifier.fillMaxWidth().border(1.dp, Color(0x334F7295), RoundedCornerShape(18.dp))
-                        ) {
-                            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Computer, null, tint = Color(0xFF91C8FF), modifier = Modifier.size(32.dp))
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(device.name, color = Color.White, fontWeight = FontWeight.SemiBold)
-                                    Text(device.address, color = Color(0xFFB8C7D9), fontSize = 12.sp)
-                                    Text("Kontrol Kids ${device.version}", color = Color(0xFF75E0C1), fontSize = 11.sp)
-                                }
-                                Text("Найден", color = Color(0xFF75E0C1), fontSize = 11.sp)
-                            }
-                        }
-                    }
-                }
-                selected?.let { device ->
-                    Surface(color = Color(0x332D4560), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(14.dp)) {
-                            Text("Выбран компьютер: ${device.name}", color = Color.White, fontWeight = FontWeight.SemiBold)
-                            Text("Это обнаружение устройства. Подключение, статистика и отправка команд будут добавлены следующим этапом.", color = Color(0xFFB8C7D9), fontSize = 12.sp)
-                        }
+                        Text("Найден", color = Mint, fontSize = 11.sp)
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ConnectionNotice() {
+    Surface(
+        color = Color(0xFF382D1C),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF72552D), RoundedCornerShape(14.dp))
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Компьютер обнаружен, но ещё не подключён", color = Color(0xFFFFD18B), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Text(
+                "Текущая версия Kids передаёт только имя и IP-адрес. Настройки ниже сохраняются как черновики на телефоне и пока не применяются к ПК.",
+                color = Color(0xFFE0CDAE),
+                fontSize = 11.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun OverviewContent(
+    overallLimitText: String,
+    onOverallLimitChange: (String) -> Unit,
+    onSaveOverall: () -> Unit,
+    statusMessage: String
+) {
+    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Surface(
+                color = Color(0x332D705E),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth().border(1.dp, Color(0x4475E0C1), RoundedCornerShape(20.dp))
+            ) {
+                Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("ДО БЛОКИРОВКИ КОМПЬЮТЕРА", color = Mint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("Нет данных", color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                    Text("Обратный отсчёт появится после подключения Kids", color = Muted, fontSize = 11.sp)
+                }
+            }
+        }
+        Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().border(1.dp, PanelBorder, RoundedCornerShape(18.dp))) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Общий лимит компьютера", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text("Сколько минут в день компьютер может использоваться. 0 — без общего лимита.", color = Muted, fontSize = 12.sp)
+                OutlinedTextField(
+                    value = overallLimitText,
+                    onValueChange = { onOverallLimitChange(it.filter(Char::isDigit).take(4)) },
+                    label = { Text("Минут в день") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(onClick = onSaveOverall, modifier = Modifier.fillMaxWidth()) {
+                    Text("Сохранить черновик лимита")
+                }
+            }
+        }
+        item {
+            DraftStatusCard(statusMessage)
+        }
+        item {
+            Text(
+                "После подключения здесь появятся время использования сегодня, текущая активность и состояние блокировки.",
+                color = Muted,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LimitsContent(
+    appLimits: List<AppLimitDraft>,
+    onAdd: () -> Unit,
+    onRemove: (AppLimitDraft) -> Unit,
+    statusMessage: String
+) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Лимиты приложений", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text("В Kids будут отображаться только приложения с ограничениями.", color = Muted, fontSize = 11.sp)
+            }
+            IconButton(onClick = onAdd) {
+                Icon(Icons.Default.Add, contentDescription = "Добавить ограничение", tint = Mint)
+            }
+        }
+        Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Add, contentDescription = null)
+            Spacer(Modifier.width(7.dp))
+            Text("Добавить приложение")
+        }
+        if (appLimits.isEmpty()) {
+            Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.Apps, contentDescription = null, tint = Accent, modifier = Modifier.size(34.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Text("Пока нет ограничений для приложений", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("Добавьте имя процесса и дневной лимит.", color = Muted, fontSize = 12.sp)
+                }
+            }
+        } else {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                items(appLimits, key = { it.processName.lowercase() }) { item ->
+                    Surface(color = Panel, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().border(1.dp, PanelBorder, RoundedCornerShape(16.dp))) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Apps, contentDescription = null, tint = Accent, modifier = Modifier.size(26.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(item.displayName, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text(item.processName, color = Muted, fontSize = 11.sp)
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("${item.limitMinutes} мин/день", color = Mint, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text("Черновик", color = Color(0xFFFFD18B), fontSize = 10.sp)
+                            }
+                            IconButton(onClick = { onRemove(item) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = Color(0xFFE58D8D))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        DraftStatusCard(statusMessage)
+    }
+}
+
+@Composable
+private fun StatsContent() {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Статистика использования", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Icon(Icons.Default.BarChart, contentDescription = null, tint = Accent, modifier = Modifier.size(42.dp))
+                Text("Статистика пока недоступна", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Для передачи времени по приложениям Kontrol Kids должен начать отправлять статистику на телефон. Это будет добавлено в следующем обновлении Windows-приложения.",
+                    color = Muted,
+                    fontSize = 12.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DraftStatusCard(message: String) {
+    Surface(color = Color(0x332D4560), shape = RoundedCornerShape(13.dp), modifier = Modifier.fillMaxWidth()) {
+        Text(
+            message.ifBlank { "Черновики хранятся на телефоне и ещё не синхронизированы с компьютером." },
+            color = Muted,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(12.dp)
+        )
+    }
+}
+
+@Composable
+private fun navigationColors() = NavigationBarItemDefaults.colors(
+    selectedIconColor = Mint,
+    selectedTextColor = Mint,
+    unselectedIconColor = Muted,
+    unselectedTextColor = Muted,
+    indicatorColor = Color(0x334B83B5)
+)
+
+private fun loadDraft(context: Context, deviceId: String): ParentDraft {
+    return runCatching {
+        val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        val raw = preferences.getString("device_$deviceId", null) ?: return ParentDraft()
+        val root = JSONObject(raw)
+        val appsJson = root.optJSONArray("appLimits") ?: JSONArray()
+        val apps = buildList {
+            for (index in 0 until appsJson.length()) {
+                val item = appsJson.optJSONObject(index) ?: continue
+                val name = item.optString("processName").trim()
+                val minutes = item.optInt("limitMinutes", 0)
+                if (name.isNotBlank() && minutes in 1..1440) add(AppLimitDraft(name, minutes))
+            }
+        }
+        ParentDraft(root.optInt("overallLimitMinutes", 180).coerceIn(0, 1440), apps)
+    }.getOrElse { ParentDraft() }
+}
+
+private fun saveDraft(context: Context, deviceId: String, draft: ParentDraft) {
+    val appsJson = JSONArray()
+    draft.appLimits.forEach { item ->
+        appsJson.put(JSONObject().put("processName", item.processName).put("limitMinutes", item.limitMinutes))
+    }
+    val root = JSONObject()
+        .put("overallLimitMinutes", draft.overallLimitMinutes.coerceIn(0, 1440))
+        .put("appLimits", appsJson)
+    context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString("device_$deviceId", root.toString())
+        .apply()
 }
 
 private suspend fun discoverDevices(context: Context): List<ChildDevice> = withContext(Dispatchers.IO) {
@@ -190,7 +625,6 @@ private suspend fun discoverDevices(context: Context): List<ChildDevice> = withC
             socket.bind(InetSocketAddress(0))
 
             val nonce = UUID.randomUUID().toString()
-            // The request is a LAN discovery probe only. It carries no personal data or control command.
             val request = JSONObject().apply {
                 put("type", "kontrol_discover")
                 put("action", "kontrol_discover")
@@ -202,6 +636,7 @@ private suspend fun discoverDevices(context: Context): List<ChildDevice> = withC
                 put("nonce", nonce)
                 put("scan_nonce", nonce)
             }.toString().toByteArray(Charsets.UTF_8)
+
             val dhcp: DhcpInfo? = runCatching { wifi.dhcpInfo }.getOrNull()
             val calculatedBroadcast = dhcp?.let {
                 val broadcast = (it.ipAddress and it.netmask) or it.netmask.inv()
