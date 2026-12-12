@@ -624,13 +624,13 @@ public sealed class MainWindow : Window
 
     private object GetRemoteStatus()
     {
-        var apps = _state.AppUsageSeconds
-            .Select(item => new
-            {
-                processName = item.Key,
-                usedSeconds = item.Value,
-                limitMinutes = _state.AppLimitsMinutes.TryGetValue(item.Key, out var limit) ? limit : 0
-            })
+        var appUsage = _state.AppUsageSeconds
+            .Select(item => new { processName = item.Key, usedSeconds = item.Value })
+            .OrderBy(item => item.processName, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var appLimits = _state.AppLimitsMinutes
+            .Where(item => item.Value > 0)
+            .Select(item => new { processName = item.Key, limitMinutes = item.Value })
             .OrderBy(item => item.processName, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
@@ -640,7 +640,8 @@ public sealed class MainWindow : Window
             dateKey = _state.DateKey,
             totalUsageSeconds = _state.TotalUsageSeconds,
             overallLimitMinutes = _state.OverallLimitMinutes,
-            apps
+            appUsage,
+            appLimits
         };
     }
 
