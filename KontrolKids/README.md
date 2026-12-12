@@ -1,0 +1,29 @@
+# Kontrol Kids for Windows — 0.1.0
+
+The Windows child-side companion for Kontrol.
+
+## Features
+- Dark WPF desktop interface.
+- Daily active-use counter for the computer.
+- Foreground application usage statistics (process name and time).
+- Configurable overall daily limit and per-app daily limits.
+- Parent mode protected by a PIN stored as a salted PBKDF2-HMAC-SHA256 hash.
+- Optional visible Windows Startup-folder shortcut.
+- Local JSON storage under `%LOCALAPPDATA%\\KontrolKids\\state.json`.
+- At a limit, the active app receives a normal `WM_CLOSE` request. No process is force-killed.
+
+## Limitations
+- Monitoring and limit handling work while Kontrol Kids is running. The startup option starts the visible app at user sign-in; this is not a Windows service.
+- Usage is estimated from the foreground window while recent keyboard/mouse activity is detected. No screenshots, keystrokes, window-title history, or web history are recorded.
+- Apps appear in the limits list after first use while Kontrol Kids is running.
+- A normal desktop app is not tamper-proof. A user with Task Manager access, another Windows account, or administrator rights may close or remove it.
+- A `WM_CLOSE` request asks the target app to close normally so it can prompt to save work. Apps can ignore that request.
+- The overall limit requests normal closure of the current non-system foreground app after the limit is reached; it does not lock Windows or sign the user out.
+- LAN pairing and remote control from the Android parent app will be added later. This version works offline.
+
+## Build
+GitHub Actions publishes a self-contained Windows x64 executable as the `KontrolKids-Windows-x64` artifact. Local build with .NET 8 SDK:
+
+```powershell
+dotnet publish .\KontrolKids\KontrolKids.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o .\publish\KontrolKids
+```
