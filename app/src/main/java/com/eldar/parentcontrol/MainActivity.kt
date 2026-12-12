@@ -25,6 +25,9 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -34,7 +37,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -53,7 +55,7 @@ import javax.crypto.spec.PBEKeySpec
 private val Context.dataStore by preferencesDataStore(name = "parent_control")
 private val PIN_HASH = stringPreferencesKey("pin_hash")
 private val PIN_SALT = stringPreferencesKey("pin_salt")
-private val SETUP_DONE = booleanPreferencesKey("setup_done")
+private val SETUP_DONE = stringPreferencesKey("setup_done")
 
 private val Accent = Color(0xFF9CCBFF)
 private val Muted = Color(0xFFB8C7D9)
@@ -91,11 +93,20 @@ private fun ParentControlApp(context: Context) {
     var setupDone by remember { mutableStateOf(false) }
     var unlocked by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, setupDone) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && setupDone) unlocked = false
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(Unit) {
         val prefs = context.dataStore.data.first()
         hasPin = prefs[PIN_HASH] != null && prefs[PIN_SALT] != null
-        setupDone = prefs[SETUP_DONE] == true
+        setupDone = prefs[SETUP_DONE] == "true"
         loading = false
     }
 
@@ -128,7 +139,7 @@ private fun ParentControlApp(context: Context) {
                 context = context,
                 onFinish = {
                     scope.launch {
-                        context.dataStore.edit { it[SETUP_DONE] = true }
+                        context.dataStore.edit { it[SETUP_DONE] = "true" }
                         setupDone = true
                         unlocked = true
                     }
