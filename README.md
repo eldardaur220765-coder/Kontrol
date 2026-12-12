@@ -5,13 +5,12 @@ Parental-control project with an Android parent app and a Windows child app.
 ## Android application
 The `app/` directory contains the Kotlin + Jetpack Compose Android application.
 
-- Parent PIN creation and verification. PIN is stored as a salted PBKDF2-HMAC-SHA256 hash.
-- Initial setup wizard.
-- Installed-app and game list.
-- Per-app blocking after the parent explicitly enables the Kontrol Accessibility Service in Android settings.
-- Per-app daily usage limits, enforced by the same user-enabled service while it remains enabled.
-- Today's total foreground usage and per-app usage statistics through Android Usage Access.
-- Local-only settings and usage counters; no activity history or app launches log is uploaded.
+- LAN discovery of the Windows child computer.
+- Six-digit initial pairing with Kontrol Kids.
+- Overview with the remaining PC time and overall daily limit.
+- Installed desktop app catalogue with search and per-app limit management.
+- Today's overall computer usage and per-app usage statistics.
+- Limits are sent to the Windows computer and enforced locally while Kontrol Kids is running.
 
 ### Android permissions and limitations
 - Usage statistics require granting **Usage Access** in Android settings.
@@ -20,15 +19,16 @@ The `app/` directory contains the Kotlin + Jetpack Compose Android application.
 - Strong app suspension and device-wide restrictions require Device Owner / managed-device provisioning.
 
 ## Windows child application
-The `KontrolKids/` directory contains the first Windows child-side application.
+The `KontrolKids/` directory contains the Windows child-side application.
 
-- Visible WPF desktop interface with remaining-time dashboard.
-- Daily active-use counter and foreground application usage statistics.
-- Parent-PIN-protected overall and per-app daily limits.
-- Optional visible shortcut in the Windows Startup folder.
-- Local JSON storage; the Windows app currently works offline.
+- Two child-facing tabs: **Лимиты** and **Код**.
+- A large PC countdown card, followed by only the apps that have a limit assigned by the parent.
+- Per-app remaining time or an **«Время вышло»** status.
+- A six-digit pairing code with a copy action.
+- Parent-managed limits; no limit editing or parent settings are exposed in the Kids interface.
+- Windows session locking when the overall PC limit is reached.
 
-The Windows version is a user-mode desktop app, not a tamper-proof system service. Its monitoring and limit handling work while the app is running. When a time limit is reached it sends the foreground app a normal close request; it does not force-kill processes or lock Windows. See `KontrolKids/README.md` for details.
+The Windows version is a user-mode desktop app, not a tamper-proof system service. Monitoring and limit enforcement work while the app is running. See `KontrolKids/README.md` for details.
 
 ## Build
 - Android: GitHub Actions builds a debug APK as the `Kontrol-debug` artifact.
