@@ -1,6 +1,7 @@
 package com.eldar.parentcontrol
 
 import android.accessibilityservice.AccessibilityService
+import android.content.pm.ApplicationInfo
 import android.app.KeyguardManager
 import android.os.Handler
 import android.os.PowerManager
@@ -95,7 +96,7 @@ class AppBlockingService : AccessibilityService() {
     }
 
     private fun enforcePolicy(packageName: String) {
-        if (packageName == this.packageName) return
+        if (packageName == this.packageName || isProtectedSystemPackage(packageName)) return
         ensureUsageDay()
         if (packageName in blockedPackages) {
             returnToHome()
@@ -108,6 +109,17 @@ class AppBlockingService : AccessibilityService() {
         val todayMillis = usagePrefs.getLong(packageName, 0L)
         if (todayMillis >= limitMinutes * 60_000L) {
             returnToHome()
+        }
+    }
+
+    private fun isProtectedSystemPackage(targetPackage: String): Boolean {
+        return try {
+            val info = packageManager.getApplicationInfo(targetPackage, 0)
+            val protectedFlags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+            (info.flags and protectedFlags) != 0
+        } catch (_: Exception) {
+            // Fail open: unknown/uninstalled packages are never blocked.
+            true
         }
     }
 
