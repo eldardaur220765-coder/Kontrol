@@ -19,16 +19,68 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Set up .NET 8
+      - name: Download Windows project through GitHub API
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const branch = 'windows-kids-mvp';
+
+            const ref = await github.rest.git.getRef({
+              owner,
+              repo,
+              ref: 'heads/' + branch
+            });
+            const commit = await github.rest.git.getCommit({
+              owner,
+              repo,
+              commit_sha: ref.data.object.sha
+            });
+            const tree = await github.rest.git.getTree({
+              owner,
+              repo,
+              tree_sha: commit.data.tree.sha,
+              recursive: 'true'
+            });
+
+            if (tree.data.truncated) {
+              throw new Error('Repository tree is truncated; refusing an incomplete Windows build.');
+            }
+
+            const files = tree.data.tree.filter(item =>
+              item.type === 'blob' && item.path.startsWith('KontrolKids/')
+            );
+            if (!files.some(file => file.path === 'KontrolKids/KontrolKids.csproj') ||
+                !files.some(file => file.path === 'KontrolKids/Program.cs')) {
+              throw new Error('KontrolKids source files are missing from the target branch.');
+            }
+
+            for (const file of files) {
+              const blob = await github.rest.git.getBlob({
+                owner,
+                repo,
+                file_sha: file.sha
+              });
+              const target = path.join(process.env.GITHUB_WORKSPACE, file.path);
+              fs.mkdirSync(path.dirname(target), { recursive: true });
+              fs.writeFileSync(target, Buffer.from(blob.data.content, blob.data.encoding));
+              core.info('Downloaded ' + file.path);
+            }
+
+      - name: Set up .NET 10
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: "10.0.x"
+
       - name: Restore
         run: dotnet restore KontrolKids/KontrolKids.csproj
+
       - name: Publish single-file Windows x64 executable
         run: dotnet publish KontrolKids/KontrolKids.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish/KontrolKids
+
       - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
