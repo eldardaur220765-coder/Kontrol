@@ -67,7 +67,7 @@ private val Panel = Color(0x332D4560)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { ParentControlTheme { ParentControlApp(this) } }
+        setContent { KontrolTheme { KontrolApp(this) } }
     }
 }
 
@@ -89,7 +89,7 @@ private fun constantTimeEquals(a: String, b: String): Boolean =
     MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
 
 @Composable
-private fun ParentControlApp(context: Context) {
+private fun KontrolApp(context: Context) {
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(true) }
     var hasPin by remember { mutableStateOf(false) }
@@ -175,7 +175,7 @@ private fun PinSetupScreen(error: String?, onCreate: (String, String) -> Unit) {
     var confirm by remember { mutableStateOf("") }
     GlassCard {
         Icon(Icons.Default.Security, null, tint = Accent, modifier = Modifier.size(44.dp))
-        Text("Настройка ParentControl", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Настройка Kontrol", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
         Text("Придумайте родительский PIN-код. Он понадобится для доступа к настройкам контроля.", color = Muted)
         PinField(pin, { pin = it }, "Придумайте PIN-код")
         PinField(confirm, { confirm = it }, "Повторите PIN-код")
@@ -183,7 +183,7 @@ private fun PinSetupScreen(error: String?, onCreate: (String, String) -> Unit) {
         Button(onClick = { onCreate(pin, confirm) }, modifier = Modifier.fillMaxWidth()) {
             Text("Создать PIN")
         }
-        Text("PIN защищает настройки ParentControl на этом устройстве.", color = Color(0xFF8196AE), fontSize = 12.sp)
+        Text("PIN защищает настройки Kontrol на этом устройстве.", color = Color(0xFF8196AE), fontSize = 12.sp)
     }
 }
 
@@ -218,10 +218,10 @@ private fun SetupWizard(context: Context, onFinish: () -> Unit) {
     var step by remember { mutableIntStateOf(0) }
     val titles = listOf("Добро пожаловать", "Приложения и игры", "Экранное время", "Статистика", "Системный доступ", "Готово")
     val descriptions = listOf(
-        "Сейчас настроим ParentControl. PIN-код уже создан. Все параметры будут храниться на этом телефоне.",
-        "В разделе «Приложения» можно будет просматривать установленные приложения. Возможности ограничения запуска зависят от версии Android и режима управления устройством.",
-        "Для ограничений приложений и дневных лимитов потребуется включить службу специальных возможностей ParentControl. Она будет отправлять выбранные приложения на главный экран и учитывать время их использования, пока включена.",
-        "ParentControl покажет только общее время использования телефона и время в каждом приложении или игре — без журнала запусков и расписания активности.",
+        "Сейчас настроим Kontrol. PIN-код уже создан. Все параметры будут храниться на этом телефоне.",
+        "На вкладке «Приложения» можно блокировать отдельные приложения и задавать дневные лимиты. Для применения ограничений нужно включить службу специальных возможностей.",
+        "Для ограничений приложений и дневных лимитов потребуется включить службу специальных возможностей Kontrol. Она будет отправлять выбранные приложения на главный экран и учитывать время их использования, пока включена.",
+        "Kontrol покажет только общее время использования телефона и время в каждом приложении или игре — без журнала запусков и расписания активности.",
         "Для статистики Android требует отдельно включить «Доступ к истории использования». Это системное разрешение можно выдать сейчас или позже в настройках телефона.",
         "Первоначальная настройка завершена. Откройте статистику и предоставьте Usage Access, чтобы увидеть реальные данные."
     )
@@ -341,7 +341,7 @@ private fun formatDuration(millis: Long): String {
 private fun DashboardScreen(context: Context) {
     var selected by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
-        Text("PARENTCONTROL", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text("KONTROL", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(7.dp))
         Text("Панель управления", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
@@ -356,7 +356,7 @@ private fun DashboardScreen(context: Context) {
             when (selected) {
                 0 -> {
                     GlassCard {
-                        Text("ParentControl активен", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                        Text("Kontrol активен", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                         Text("Родительские настройки защищены PIN-кодом.", color = Muted)
                         Text("Статистика показывает общее время использования и время в каждом приложении.", color = Muted)
                     }
@@ -399,7 +399,7 @@ private fun AppsControlScreen(context: Context) {
             Text("Ограничения приложений", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
             Text(
                 if (serviceEnabled) "Служба ограничений включена. Выбранные приложения будут закрываться возвратом на главный экран."
-                else "Чтобы блокировки и дневные лимиты работали, включите службу ParentControl в системных настройках специальных возможностей.",
+                else "Чтобы блокировки и дневные лимиты работали, включите службу Kontrol в системных настройках специальных возможностей.",
                 color = Muted
             )
             Button(
@@ -551,7 +551,7 @@ private fun UsageStatisticsScreen(context: Context) {
         GlassCard {
             Text("Использование сегодня", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
             if (!hasAccess) {
-                Text("Чтобы увидеть время использования приложений, разрешите ParentControl доступ к истории использования Android.", color = Muted)
+                Text("Чтобы увидеть время использования приложений, разрешите Kontrol доступ к истории использования Android.", color = Muted)
                 Button(onClick = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }, modifier = Modifier.fillMaxWidth()) {
                     Text("Предоставить доступ")
                 }
@@ -597,7 +597,7 @@ private fun GlassCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun ParentControlTheme(content: @Composable () -> Unit) {
+private fun KontrolTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(primary = Accent, onPrimary = Color(0xFF08213A), surface = Color(0xFF15283D), onSurface = Color.White),
         content = content
