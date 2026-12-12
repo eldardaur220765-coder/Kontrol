@@ -43,6 +43,7 @@ public sealed class MainWindow : Window
     private readonly ObservableCollection<UsageRow> _rows = new();
     private LocalState _state;
     private DateTime _lastSave = DateTime.MinValue;
+    private DateTime _lastWorkstationLockRequest = DateTime.MinValue;
     private bool _initializing = true;
     private bool _parentMode;
 
@@ -155,7 +156,7 @@ public sealed class MainWindow : Window
         root.Children.Add(tabs);
 
         var footerDock = new DockPanel();
-        footerDock.Children.Add(Txt("Kontrol Kids · 0.2.0", 11, MutedBrush, dock: Dock.Right));
+        footerDock.Children.Add(Txt("Kontrol Kids · 0.2.1", 11, MutedBrush, dock: Dock.Right));
         _footer = Txt("Готово к отслеживанию", 11, MutedBrush);
         footerDock.Children.Add(_footer);
         var footer = Card(footerDock, 10, new Thickness(12, 8, 12, 8));
@@ -354,6 +355,7 @@ public sealed class MainWindow : Window
             _state.AppUsageSeconds.Clear();
             _rows.Clear();
             _lastCloseRequest.Clear();
+            _lastWorkstationLockRequest = DateTime.MinValue;
             _footer.Text = "Начался новый день. Дневные счётчики сброшены.";
         }
 
@@ -366,15 +368,12 @@ public sealed class MainWindow : Window
                 var name = foreground.Value.Name;
                 _state.TotalUsageSeconds++;
                 _state.AppUsageSeconds[name] = _state.AppUsageSeconds.TryGetValue(name, out var seconds) ? seconds + 1 : 1;
-                var totalLimitReached = _state.OverallLimitMinutes > 0 && _state.TotalUsageSeconds >= _state.OverallLimitMinutes * 60;
                 var appLimit = _state.AppLimitsMinutes.TryGetValue(name, out var limit) ? limit : 0;
                 var appLimitReached = appLimit > 0 && _state.AppUsageSeconds[name] >= appLimit * 60;
-                if ((totalLimitReached || appLimitReached) && !IsProtectedProcess(name))
+                if (appLimitReached && !IsProtectedProcess(name))
                 {
                     RequestClose(foreground.Value.WindowHandle, foreground.Value.ProcessId);
-                    _footer.Text = totalLimitReached
-                        ? "Общий лимит достигнут: активному приложению отправлен запрос на закрытие."
-                        : $"Лимит {name} достигнут: отправлен запрос на штатное закрытие.";
+                    _footer.Text = $"Лимит {name} достигнут: отправлен запрос на штатное закрытие.";
                 }
             }
         }
@@ -382,6 +381,17 @@ public sealed class MainWindow : Window
         {
             _currentApp.Text = "Ожидание активности";
         }
+        var overallLimitReached = _state.OverallLimitMinutes > 0 &&
+            _state.TotalUsageSeconds >= _state.OverallLimitMinutes * 60;
+        if (overallLimitReached && (DateTime.Now - _lastWorkstationLockRequest).TotalSeconds >= 15)
+        {
+            _lastWorkstationLockRequest = DateTime.Now;
+            if (LockWorkStation())
+                _footer.Text = "Общий дневной лимит достигнут. Сеанс Windows заблокирован.";
+            else
+                _footer.Text = "Общий лимит достигнут, но Windows не смогла заблокировать сеанс.";
+        }
+
         RefreshRows();
         RefreshDashboard();
         if ((DateTime.Now - _lastSave).TotalSeconds >= 10) SaveState();
@@ -746,6 +756,7 @@ public sealed class MainWindow : Window
 
     [StructLayout(LayoutKind.Sequential)] private struct LastInputInfo { public uint Size; public uint Time; }
     [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LastInputInfo info);
+    [DllImport("user32.dll")] private static extern bool LockWorkStation();
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
