@@ -686,13 +686,13 @@ private fun fetchInstalledApps(device: ChildDevice): InventoryResult {
                 .put("type", "get_installed_apps")
                 .put("protocolVersion", PROTOCOL_VERSION)
                 .toString()
-            OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8).use { writer ->
-                writer.write(request)
-                writer.write("\n")
-                writer.flush()
-                val response = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8)).readLine()
-                    ?: throw IllegalStateException("Компьютер закрыл соединение без ответа.")
-                val root = JSONObject(response)
+            val writer = OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8)
+            writer.write(request)
+            writer.write("\n")
+            writer.flush()
+            val response = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8)).readLine()
+                ?: throw IllegalStateException("Компьютер закрыл соединение без ответа.")
+            val root = JSONObject(response)
                 if (root.optString("type") != "installed_apps")
                     throw IllegalStateException("Компьютер вернул неизвестный ответ.")
                 val array = root.optJSONArray("apps") ?: JSONArray()
@@ -713,8 +713,7 @@ private fun fetchInstalledApps(device: ChildDevice): InventoryResult {
                         )
                     }
                 }
-                InventoryResult(items)
-            }
+            InventoryResult(items)
         }
     } catch (e: Exception) {
         val explanation = when (e) {
