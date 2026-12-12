@@ -1,6 +1,13 @@
 package com.eldar.parentcontrol
 
+import android.app.AppOpsManager
+import android.app.usage.UsageStats
+import android.app.usage.UsageStatsManager
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
+import android.os.Process
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -27,118 +34,123 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.security.MessageDigest
 import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
-import kotlinx.coroutines.launch
-import android.content.Context
 
 private val Context.dataStore by preferencesDataStore(name = "parent_control")
 private val PIN_HASH = stringPreferencesKey("pin_hash")
 private val PIN_SALT = stringPreferencesKey("pin_salt")
-private val SETUP_DONE = stringPreferencesKey("setup_done")
+private val SETUP_DONE = booleanPreferencesKey("setup_done")
+
+private val Accent = Color(0xFF9CCBFF)
+private val Muted = Color(0xFFB8C7D9)
+private val Panel = Color(0x332D4560)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            ParentControlTheme {
-                ParentControlApp(
-                    readPin = { dataStore.data.first()[PIN_HASH] to dataStore.data.first()[PIN_SALT] },
-                    savePin = { pin ->
-                        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-                        val hash = hashPin(pin, salt)
-                        dataStore.edit {
-                            it[PIN_HASH] = hash
-                            it[PIN_SALT] = salt.joinToString("") { b -> "%02x".format(b) }
-                            it[SETUP_DONE] = "true"
-                        }
-                    },
-                    verifyPin = { pin ->
-                        val prefs = dataStore.data.first()
-                        val expected = prefs[PIN_HASH]
-                        val saltHex = prefs[PIN_SALT]
-                        expected != null && saltHex != null && hashPin(pin, saltHex.hexToBytes()) == expected
-                    }
-                )
-            }
-        }
+        setContent { ParentControlTheme { ParentControlApp(this) } }
     }
 }
 
 private fun hashPin(pin: String, salt: ByteArray): String {
-    val spec = PBEKeySpec(pin.toCharArray(), salt, 120_000, 256)
-    val bytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        .generateSecret(spec).encoded
-    spec.clearPassword()
-    return bytes.joinToString("") { "%02x".format(it) }
+    val spec = PBEKeySpec(pin.toCharArray(), salt, 180_000, 256)
+    return try {
+        SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            .generateSecret(spec).encoded.toHex()
+    } finally {
+        spec.clearPassword()
+    }
 }
 
+private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
 private fun String.hexToBytes(): ByteArray =
     chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
+private fun constantTimeEquals(a: String, b: String): Boolean =
+    MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
+
 @Composable
-private fun ParentControlApp(
-    readPin: suspend () -> Pair<String?, String?>,
-    savePin: suspend (String) -> Unit,
-    verifyPin: suspend (String) -> Boolean
-) {
-    var hasPin by remember { mutableStateOf<Boolean?>(null) }
+private fun ParentControlApp(context: Context) {
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(true) }
+    var hasPin by remember { mutableStateOf(false) }
+    var setupDone by remember { mutableStateOf(false) }
     var unlocked by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        hasPin = readPin().first != null
+        val prefs = context.dataStore.data.first()
+        hasPin = prefs[PIN_HASH] != null && prefs[PIN_SALT] != null
+        setupDone = prefs[SETUP_DONE] == true
+        loading = false
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    listOf(Color(0xFF07111F), Color(0xFF10243A), Color(0xFF17213B))
-                )
-            )
-            .padding(20.dp),
+        modifier = Modifier.fillMaxSize().background(
+            Brush.linearGradient(listOf(Color(0xFF07111F), Color(0xFF10243A), Color(0xFF17213B)))
+        ).padding(20.dp),
         contentAlignment = Alignment.Center
     ) {
-        when (hasPin) {
-            null -> CircularProgressIndicator(color = Color(0xFF9CCBFF))
-            false -> PinSetupScreen(
-                error = error,
-                onCreate = { first, second ->
-                    if (first.length < 4 || first.length > 8 || first.any { !it.isDigit() }) {
-                        error = "PIN должен содержать от 4 до 8 цифр"
-                    } else if (first != second) {
-                        error = "PIN-коды не совпадают"
-                    } else {
-                        error = null
-                        kotlinx.coroutines.GlobalScope.launch {
-                            savePin(first)
-                            hasPin = true
-                            unlocked = true
+        when {
+            loading -> CircularProgressIndicator(color = Accent)
+            !hasPin -> PinSetupScreen(error) { first, second ->
+                if (first.length !in 4..8 || first.any { !it.isDigit() }) {
+                    error = "PIN должен содержать от 4 до 8 цифр"
+                } else if (first != second) {
+                    error = "PIN-коды не совпадают"
+                } else {
+                    scope.launch {
+                        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+                        context.dataStore.edit { prefs ->
+                            prefs[PIN_HASH] = hashPin(first, salt)
+                            prefs[PIN_SALT] = salt.toHex()
                         }
+                        hasPin = true
+                        error = null
+                    }
+                }
+            }
+            !setupDone -> SetupWizard(
+                context = context,
+                onFinish = {
+                    scope.launch {
+                        context.dataStore.edit { it[SETUP_DONE] = true }
+                        setupDone = true
+                        unlocked = true
                     }
                 }
             )
-            true -> if (!unlocked) {
-                PinLoginScreen(error = error) { pin ->
-                    kotlinx.coroutines.GlobalScope.launch {
-                        if (verifyPin(pin)) {
-                            error = null
-                            unlocked = true
-                        } else error = "Неверный PIN-код"
+            !unlocked -> PinLoginScreen(error) { pin ->
+                scope.launch {
+                    val prefs = context.dataStore.data.first()
+                    val expected = prefs[PIN_HASH]
+                    val salt = prefs[PIN_SALT]
+                    val valid = if (expected != null && salt != null) {
+                        constantTimeEquals(hashPin(pin, salt.hexToBytes()), expected)
+                    } else false
+                    if (valid) {
+                        error = null
+                        unlocked = true
+                    } else {
+                        error = "Неверный PIN-код"
                     }
                 }
-            } else {
-                DashboardScreen()
             }
+            else -> DashboardScreen(context)
         }
     }
 }
@@ -148,96 +160,211 @@ private fun PinSetupScreen(error: String?, onCreate: (String, String) -> Unit) {
     var pin by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     GlassCard {
-        Icon(Icons.Default.Security, null, tint = Color(0xFF9CCBFF), modifier = Modifier.size(42.dp))
+        Icon(Icons.Default.Security, null, tint = Accent, modifier = Modifier.size(44.dp))
         Text("Настройка ParentControl", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        Text("Создайте родительский PIN-код. Он понадобится для доступа к настройкам контроля.", color = Color(0xFFB8C7D9))
-        OutlinedTextField(
-            value = pin, onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) pin = it },
-            label = { Text("Придумайте PIN-код") },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-            singleLine = true, modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = confirm, onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) confirm = it },
-            label = { Text("Повторите PIN-код") },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-            singleLine = true, modifier = Modifier.fillMaxWidth()
-        )
+        Text("Придумайте родительский PIN-код. Он понадобится для доступа к настройкам контроля.", color = Muted)
+        PinField(pin, { pin = it }, "Придумайте PIN-код")
+        PinField(confirm, { confirm = it }, "Повторите PIN-код")
         if (error != null) Text(error, color = Color(0xFFFF8B8B))
         Button(onClick = { onCreate(pin, confirm) }, modifier = Modifier.fillMaxWidth()) {
             Text("Создать PIN")
         }
-        Text("Родительский PIN не следует сообщать ребёнку.", color = Color(0xFF8196AE), fontSize = 12.sp)
+        Text("PIN защищает настройки ParentControl на этом устройстве.", color = Color(0xFF8196AE), fontSize = 12.sp)
     }
+}
+
+@Composable
+private fun PinField(value: String, onValueChange: (String) -> Unit, label: String) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) onValueChange(it) },
+        label = { Text(label) },
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
 }
 
 @Composable
 private fun PinLoginScreen(error: String?, onUnlock: (String) -> Unit) {
     var pin by remember { mutableStateOf("") }
     GlassCard {
-        Icon(Icons.Default.Lock, null, tint = Color(0xFF9CCBFF), modifier = Modifier.size(42.dp))
+        Icon(Icons.Default.Lock, null, tint = Accent, modifier = Modifier.size(44.dp))
         Text("Родительский доступ", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        Text("Введите PIN-код, чтобы открыть настройки.", color = Color(0xFFB8C7D9))
-        OutlinedTextField(
-            value = pin, onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) pin = it },
-            label = { Text("PIN-код") },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-            singleLine = true, modifier = Modifier.fillMaxWidth()
-        )
+        Text("Введите PIN-код, чтобы открыть настройки.", color = Muted)
+        PinField(pin, { pin = it }, "PIN-код")
         if (error != null) Text(error, color = Color(0xFFFF8B8B))
-        Button(onClick = { onUnlock(pin) }, modifier = Modifier.fillMaxWidth()) {
-            Text("Войти")
-        }
+        Button(onClick = { onUnlock(pin) }, modifier = Modifier.fillMaxWidth()) { Text("Войти") }
     }
 }
 
 @Composable
-private fun DashboardScreen() {
+private fun SetupWizard(context: Context, onFinish: () -> Unit) {
+    var step by remember { mutableIntStateOf(0) }
+    val titles = listOf("Добро пожаловать", "Приложения и игры", "Экранное время", "Статистика", "Системный доступ", "Готово")
+    val descriptions = listOf(
+        "Сейчас настроим ParentControl. PIN-код уже создан. Все параметры будут храниться на этом телефоне.",
+        "В разделе «Приложения» можно будет просматривать установленные приложения. Возможности ограничения запуска зависят от версии Android и режима управления устройством.",
+        "В следующем разделе настройки можно будет задать правила экранного времени. На этом этапе мы подготовим приложение и необходимые системные разрешения.",
+        "ParentControl покажет только общее время использования телефона и время в каждом приложении или игре — без журнала запусков и расписания активности.",
+        "Для статистики Android требует отдельно включить «Доступ к истории использования». Это системное разрешение можно выдать сейчас или позже в настройках телефона.",
+        "Первоначальная настройка завершена. Откройте статистику и предоставьте Usage Access, чтобы увидеть реальные данные."
+    )
+    GlassCard {
+        Text("НАСТРОЙКА • ЭТАП ${step + 1} ИЗ ${titles.size}", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        LinearProgressIndicator(progress = { (step + 1f) / titles.size }, modifier = Modifier.fillMaxWidth(), color = Accent)
+        Text(titles[step], color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text(descriptions[step], color = Muted)
+        if (step == 4) {
+            OutlinedButton(
+                onClick = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Открыть настройки Usage Access") }
+        }
+        if (step == titles.lastIndex) {
+            Button(onClick = onFinish, modifier = Modifier.fillMaxWidth()) { Text("Завершить настройку") }
+        } else {
+            Button(onClick = { step++ }, modifier = Modifier.fillMaxWidth()) { Text("Продолжить") }
+            if (step == 4) TextButton(onClick = { step++ }, modifier = Modifier.fillMaxWidth()) { Text("Сделать позже") }
+        }
+    }
+}
+
+private data class AppUsageRow(val label: String, val packageName: String, val millis: Long)
+
+private fun hasUsageAccess(context: Context): Boolean {
+    val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+    @Suppress("DEPRECATION")
+    val mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+    return mode == AppOpsManager.MODE_ALLOWED
+}
+
+private fun loadTodayUsage(context: Context): List<AppUsageRow> {
+    if (!hasUsageAccess(context)) return emptyList()
+    val calendar = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val start = calendar.timeInMillis
+    val end = System.currentTimeMillis()
+    val manager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+    val stats: Map<String, UsageStats> = manager.queryAndAggregateUsageStats(start, end)
+    return stats.values.mapNotNull { stat ->
+        if (stat.packageName == context.packageName || stat.totalTimeInForeground <= 0L) return@mapNotNull null
+        val appInfo = try {
+            context.packageManager.getApplicationInfo(stat.packageName, 0)
+        } catch (_: Exception) {
+            null
+        } ?: return@mapNotNull null
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(stat.packageName)
+        if (launchIntent == null) return@mapNotNull null
+        val label = context.packageManager.getApplicationLabel(appInfo).toString()
+        AppUsageRow(label, stat.packageName, stat.totalTimeInForeground)
+    }.sortedByDescending { it.millis }
+}
+
+private fun formatDuration(millis: Long): String {
+    val minutes = (millis / 60_000L).coerceAtLeast(0)
+    val hours = minutes / 60
+    val rest = minutes % 60
+    return if (hours > 0) "${hours} ч ${rest} мин" else "${rest} мин"
+}
+
+@Composable
+private fun DashboardScreen(context: Context) {
     var selected by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
-        Text("PARENTCONTROL", color = Color(0xFF9CCBFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Text("Панель управления", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(18.dp))
+        Text("PARENTCONTROL", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(7.dp))
+        Text("Панель управления", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(16.dp))
         NavigationBar(containerColor = Color(0x5530445D)) {
             NavigationBarItem(selected == 0, { selected = 0 }, icon = { Icon(Icons.Default.Security, null) }, label = { Text("Обзор") })
             NavigationBarItem(selected == 1, { selected = 1 }, icon = { Icon(Icons.Default.Apps, null) }, label = { Text("Приложения") })
             NavigationBarItem(selected == 2, { selected = 2 }, icon = { Icon(Icons.Default.BarChart, null) }, label = { Text("Статистика") })
             NavigationBarItem(selected == 3, { selected = 3 }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("Настройки") })
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             when (selected) {
                 0 -> {
                     GlassCard {
-                        Text("Защита настроена", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                        Text("Добро пожаловать в ParentControl.", color = Color(0xFFB8C7D9))
-                        Text("Следующий этап — настройка правил и системных разрешений Android.", color = Color(0xFFB8C7D9))
+                        Text("ParentControl активен", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                        Text("Родительские настройки защищены PIN-кодом.", color = Muted)
+                        Text("Статистика показывает общее время использования и время в каждом приложении.", color = Muted)
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
                     GlassCard {
-                        Text("Быстрые разделы", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Text("• Управление приложениями и играми", color = Color(0xFFB8C7D9))
-                        Text("• Лимиты экранного времени", color = Color(0xFFB8C7D9))
-                        Text("• Статистика использования", color = Color(0xFFB8C7D9))
+                        Text("Быстрый доступ", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Приложения и игры", color = Muted)
+                        Text("Экранное время", color = Muted)
+                        Text("Статистика использования", color = Muted)
                     }
                 }
                 1 -> GlassCard {
                     Text("Приложения и игры", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                    Text("Здесь появится список установленных приложений и управление разрешениями.", color = Color(0xFFB8C7D9))
+                    Text("Список приложений и доступные системные ограничения будут добавлены следующим этапом. Android ограничивает возможности обычного приложения по управлению другими приложениями.", color = Muted)
                 }
-                2 -> GlassCard {
-                    Text("Статистика использования", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                    Text("Общее время использования телефона и время в каждом приложении.", color = Color(0xFFB8C7D9))
-                    Text("Для сбора статистики потребуется разрешение «Доступ к истории использования».", color = Color(0xFFB8C7D9))
-                }
+                2 -> UsageStatisticsScreen(context)
                 else -> GlassCard {
                     Text("Настройки", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                    Text("Безопасность PIN-кода и параметры приложения.", color = Color(0xFFB8C7D9))
+                    Text("Родительский PIN-код создан. Изменение PIN и дополнительные параметры безопасности будут добавлены следующим этапом.", color = Muted)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsageStatisticsScreen(context: Context) {
+    var hasAccess by remember { mutableStateOf(hasUsageAccess(context)) }
+    var rows by remember { mutableStateOf(emptyList<AppUsageRow>()) }
+    var refreshedAt by remember { mutableStateOf("") }
+
+    fun refresh() {
+        hasAccess = hasUsageAccess(context)
+        rows = loadTodayUsage(context)
+        refreshedAt = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+    }
+
+    LaunchedEffect(Unit) { refresh() }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GlassCard {
+            Text("Использование сегодня", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            if (!hasAccess) {
+                Text("Чтобы увидеть время использования приложений, разрешите ParentControl доступ к истории использования Android.", color = Muted)
+                Button(onClick = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Предоставить доступ")
+                }
+            } else {
+                val total = rows.sumOf { it.millis }
+                Text(formatDuration(total), color = Accent, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Text("Суммарное время в приложениях, которые Android предоставил для просмотра.", color = Muted, fontSize = 12.sp)
+                OutlinedButton(onClick = { refresh() }, modifier = Modifier.fillMaxWidth()) { Text("Обновить") }
+            }
+        }
+        if (hasAccess) {
+            GlassCard {
+                Text("Приложения и игры", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                if (rows.isEmpty()) {
+                    Text("За сегодня пока нет доступных данных. Нажмите «Обновить» позже.", color = Muted)
+                } else {
+                    rows.forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(row.label, color = Color.White, fontWeight = FontWeight.Medium)
+                                Text(row.packageName, color = Color(0xFF8196AE), fontSize = 10.sp)
+                            }
+                            Text(formatDuration(row.millis), color = Accent, fontWeight = FontWeight.SemiBold)
+                        }
+                        HorizontalDivider(color = Color(0x22FFFFFF))
+                    }
+                }
+                if (refreshedAt.isNotBlank()) Text("Обновлено: $refreshedAt", color = Color(0xFF8196AE), fontSize = 11.sp)
             }
         }
     }
@@ -246,10 +373,9 @@ private fun DashboardScreen() {
 @Composable
 private fun GlassCard(content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = Modifier.fillMaxWidth()
             .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(24.dp))
-            .background(Color(0x332D4560), RoundedCornerShape(24.dp))
+            .background(Panel, RoundedCornerShape(24.dp))
             .padding(22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         content = content
@@ -259,12 +385,7 @@ private fun GlassCard(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun ParentControlTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Color(0xFF9CCBFF),
-            onPrimary = Color(0xFF08213A),
-            surface = Color(0xFF15283D),
-            onSurface = Color.White
-        ),
+        colorScheme = darkColorScheme(primary = Accent, onPrimary = Color(0xFF08213A), surface = Color(0xFF15283D), onSurface = Color.White),
         content = content
     )
 }
