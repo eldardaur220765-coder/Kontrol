@@ -15,7 +15,7 @@ internal sealed class LanDiscoveryResponder : IDisposable
     private const int ProtocolVersion = 1;
     private const string RequestType = "kontrol_discover";
     private const string ResponseType = "kontrol_kids";
-    private const string AppVersion = "0.1.1";
+    private const string AppVersion = "0.2.0";
 
     private readonly string _deviceId;
     private readonly object _sync = new();
