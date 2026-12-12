@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ParentControl"
-include(":app")
+include(":app", ":parent")
