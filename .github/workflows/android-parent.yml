@@ -11,25 +11,75 @@ on:
       - ".github/workflows/android-parent.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Download source through GitHub API (SHA-256 repository compatible)
+        uses: actions/github-script@v7
         with:
-          ref: ${{ github.ref_name }}
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const branch = context.ref && context.ref.startsWith('refs/heads/')
+              ? context.ref.substring('refs/heads/'.length)
+              : 'kontrol-parent-android';
+
+            const ref = await github.rest.git.getRef({
+              owner,
+              repo,
+              ref: 'heads/' + branch
+            });
+            const commit = await github.rest.git.getCommit({
+              owner,
+              repo,
+              commit_sha: ref.data.object.sha
+            });
+            const tree = await github.rest.git.getTree({
+              owner,
+              repo,
+              tree_sha: commit.data.tree.sha,
+              recursive: 'true'
+            });
+
+            if (tree.data.truncated) {
+              throw new Error('Repository tree is truncated; refusing an incomplete build.');
+            }
+
+            const files = tree.data.tree.filter(item => item.type === 'blob');
+            core.info('Downloading ' + files.length + ' source files from commit ' + ref.data.object.sha);
+
+            for (const file of files) {
+              const blob = await github.rest.git.getBlob({
+                owner,
+                repo,
+                file_sha: file.sha
+              });
+              const target = path.join(process.env.GITHUB_WORKSPACE, file.path);
+              fs.mkdirSync(path.dirname(target), { recursive: true });
+              fs.writeFileSync(target, Buffer.from(blob.data.content, blob.data.encoding));
+              core.info('Downloaded ' + file.path);
+            }
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
       - name: Build Kontrol Parent
-        run: |
-          chmod +x ./gradlew
-          ./gradlew :parent:assembleDebug
+        run: gradle :parent:assembleDebug
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
