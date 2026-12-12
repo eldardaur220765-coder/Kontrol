@@ -2,9 +2,9 @@ name: Android CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "android-parent-lan" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "android-parent-lan" ]
   workflow_dispatch:
 
 permissions:
@@ -22,11 +22,14 @@ jobs:
             const path = require('path');
             const owner = context.repo.owner;
             const repo = context.repo.repo;
+            const branch = context.ref && context.ref.startsWith('refs/heads/')
+              ? context.ref.substring('refs/heads/'.length)
+              : 'main';
 
             const ref = await github.rest.git.getRef({
               owner,
               repo,
-              ref: 'heads/main'
+              ref: 'heads/' + branch
             });
             const commit = await github.rest.git.getCommit({
               owner,
@@ -45,7 +48,7 @@ jobs:
             }
 
             const files = tree.data.tree.filter(item => item.type === 'blob');
-            core.info(`Downloading ${files.length} source files from commit ${ref.data.object.sha}`);
+            core.info('Downloading ' + files.length + ' source files from commit ' + ref.data.object.sha);
 
             for (const file of files) {
               const blob = await github.rest.git.getBlob({
@@ -56,7 +59,7 @@ jobs:
               const target = path.join(process.env.GITHUB_WORKSPACE, file.path);
               fs.mkdirSync(path.dirname(target), { recursive: true });
               fs.writeFileSync(target, Buffer.from(blob.data.content, blob.data.encoding));
-              core.info(`Downloaded ${file.path}`);
+              core.info('Downloaded ' + file.path);
             }
 
       - name: Set up JDK 17
@@ -76,6 +79,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Kontrol-debug
+          name: Kontrol-Parent-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
