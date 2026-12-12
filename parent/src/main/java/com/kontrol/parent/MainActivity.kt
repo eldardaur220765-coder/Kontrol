@@ -1,6 +1,7 @@
 package com.kontrol.parent
 
 import android.content.Context
+import android.net.DhcpInfo
 import android.net.wifi.WifiManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -194,12 +195,24 @@ private suspend fun discoverDevices(context: Context): List<ChildDevice> = withC
                 put("type", "kontrol_discover")
                 put("action", "kontrol_discover")
                 put("command", "kontrol_discover")
+                put("message", "kontrol_discover")
+                put("kind", "kontrol_discover")
                 put("protocol", PROTOCOL_VERSION)
                 put("protocol_version", PROTOCOL_VERSION)
                 put("nonce", nonce)
                 put("scan_nonce", nonce)
             }.toString().toByteArray(Charsets.UTF_8)
-            val targets = listOf("255.255.255.255", "192.168.0.255", "192.168.1.255")
+            val dhcp: DhcpInfo? = runCatching { wifi.dhcpInfo }.getOrNull()
+            val calculatedBroadcast = dhcp?.let {
+                val broadcast = (it.ipAddress and it.netmask) or it.netmask.inv()
+                InetAddress.getByAddress(byteArrayOf(
+                    (broadcast and 0xff).toByte(),
+                    (broadcast shr 8 and 0xff).toByte(),
+                    (broadcast shr 16 and 0xff).toByte(),
+                    (broadcast shr 24 and 0xff).toByte()
+                )).hostAddress
+            }
+            val targets = (listOfNotNull(calculatedBroadcast, "255.255.255.255", "192.168.0.255", "192.168.1.255")).distinct()
             targets.forEach { host ->
                 runCatching {
                     socket.send(DatagramPacket(request, request.size, InetAddress.getByName(host), DISCOVERY_PORT))
