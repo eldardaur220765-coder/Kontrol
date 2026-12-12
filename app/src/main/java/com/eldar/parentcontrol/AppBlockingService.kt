@@ -1,11 +1,11 @@
 package com.eldar.parentcontrol
 
 import android.accessibilityservice.AccessibilityService
-import android.content.pm.ApplicationInfo
 import android.app.KeyguardManager
+import android.content.pm.ApplicationInfo
 import android.os.Handler
-import android.os.PowerManager
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import androidx.datastore.preferences.core.emptyPreferences
@@ -44,9 +44,13 @@ class AppBlockingService : AccessibilityService() {
 
     private val heartbeat = object : Runnable {
         override fun run() {
+            // Check the calendar day even if no new accessibility event arrives.
+            if (ensureUsageDay()) {
+                lastSampleElapsed = SystemClock.elapsedRealtime()
+            }
             recordCurrentUsage()
             currentPackage?.let(::enforcePolicy)
-            handler.postDelayed(this, 5_000L)
+            handler.postDelayed(this, 1_000L)
         }
     }
 
@@ -68,7 +72,8 @@ class AppBlockingService : AccessibilityService() {
                             val separator = line.lastIndexOf('=')
                             if (separator <= 0) return@mapNotNull null
                             val packageName = line.substring(0, separator)
-                            val minutes = line.substring(separator + 1).toIntOrNull() ?: return@mapNotNull null
+                            val minutes = line.substring(separator + 1).toIntOrNull()
+                                ?: return@mapNotNull null
                             packageName to minutes.coerceIn(0, 1440)
                         }
                         ?.toMap()
@@ -85,7 +90,13 @@ class AppBlockingService : AccessibilityService() {
         ) return
 
         val foregroundPackage = event.packageName?.toString() ?: return
-        if (foregroundPackage == packageName) return
+        if (foregroundPackage == packageName) {
+            // Kontrol is foreground: stop charging the previously used game/app.
+            recordCurrentUsage()
+            currentPackage = null
+            lastSampleElapsed = SystemClock.elapsedRealtime()
+            return
+        }
 
         if (foregroundPackage != currentPackage) {
             recordCurrentUsage()
@@ -95,18 +106,19 @@ class AppBlockingService : AccessibilityService() {
         enforcePolicy(foregroundPackage)
     }
 
-    private fun enforcePolicy(packageName: String) {
-        if (packageName == this.packageName || isProtectedSystemPackage(packageName)) return
+    private fun enforcePolicy(targetPackage: String) {
+        if (targetPackage == packageName || isProtectedSystemPackage(targetPackage)) return
         ensureUsageDay()
-        if (packageName in blockedPackages) {
+
+        if (targetPackage in blockedPackages) {
             returnToHome()
             return
         }
 
-        val limitMinutes = dailyLimits[packageName] ?: 0
+        val limitMinutes = dailyLimits[targetPackage] ?: 0
         if (limitMinutes <= 0) return
 
-        val todayMillis = usagePrefs.getLong(packageName, 0L)
+        val todayMillis = usagePrefs.getLong(targetPackage, 0L)
         if (todayMillis >= limitMinutes * 60_000L) {
             returnToHome()
         }
@@ -123,21 +135,32 @@ class AppBlockingService : AccessibilityService() {
         }
     }
 
-    private fun ensureUsageDay() {
+    /**
+     * Clears only the local daily counters when the calendar date changes.
+     * Returns true so the sampling baseline can be reset and no time interval
+     * spanning a manual clock/date change is charged to the new day.
+     */
+    private fun ensureUsageDay(): Boolean {
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         if (usagePrefs.getString("usage_day", null) != today) {
-            usagePrefs.edit().clear().putString("usage_day", today).apply()
+            usagePrefs.edit().clear().putString("usage_day", today).commit()
+            return true
         }
+        return false
     }
 
     private fun recordCurrentUsage() {
         val foregroundPackage = currentPackage ?: return
         val now = SystemClock.elapsedRealtime()
+
+        if (ensureUsageDay()) {
+            lastSampleElapsed = now
+            return
+        }
         if (lastSampleElapsed <= 0L) {
             lastSampleElapsed = now
             return
         }
-        ensureUsageDay()
 
         val powerManager = getSystemService(POWER_SERVICE) as PowerManager
         val keyguardManager = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
@@ -146,12 +169,12 @@ class AppBlockingService : AccessibilityService() {
             return
         }
 
-        val elapsed = (now - lastSampleElapsed).coerceIn(0L, 7_500L)
+        val elapsed = (now - lastSampleElapsed).coerceIn(0L, 1_500L)
+        lastSampleElapsed = now
         if (elapsed == 0L) return
 
         val total = usagePrefs.getLong(foregroundPackage, 0L) + elapsed
         usagePrefs.edit().putLong(foregroundPackage, total).apply()
-        lastSampleElapsed = now
 
         val limitMinutes = dailyLimits[foregroundPackage] ?: 0
         if (limitMinutes > 0 && total >= limitMinutes * 60_000L) {
@@ -163,6 +186,7 @@ class AppBlockingService : AccessibilityService() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastHomeActionElapsed >= 1_000L) {
             lastHomeActionElapsed = now
+            // This exits only the restricted app; it does not lock the device.
             performGlobalAction(GLOBAL_ACTION_HOME)
         }
     }
