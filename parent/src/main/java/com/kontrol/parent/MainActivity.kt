@@ -170,7 +170,7 @@ private fun ParentScreen(context: Context) {
                 .background(Brush.linearGradient(listOf(BackgroundTop, Color(0xFF10243A), BackgroundBottom)))
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (selected == null || page == ParentPage.DEVICES) {
                     ParentBrand()
                     DevicesContent(
@@ -457,20 +457,22 @@ private fun OverviewContent(
                 }
             }
         }
-        Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().border(1.dp, PanelBorder, RoundedCornerShape(18.dp))) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Общий лимит компьютера", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text("Сколько минут в день компьютер может использоваться. 0 — без общего лимита.", color = Muted, fontSize = 12.sp)
-                OutlinedTextField(
-                    value = overallLimitText,
-                    onValueChange = { onOverallLimitChange(it.filter(Char::isDigit).take(4)) },
-                    label = { Text("Минут в день") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Button(onClick = onSaveOverall, modifier = Modifier.fillMaxWidth()) {
-                    Text("Сохранить черновик лимита")
+        item {
+            Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().border(1.dp, PanelBorder, RoundedCornerShape(18.dp))) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Общий лимит компьютера", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Сколько минут в день компьютер может использоваться. 0 — без общего лимита.", color = Muted, fontSize = 12.sp)
+                    OutlinedTextField(
+                        value = overallLimitText,
+                        onValueChange = { onOverallLimitChange(it.filter(Char::isDigit).take(4)) },
+                        label = { Text("Минут в день") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(onClick = onSaveOverall, modifier = Modifier.fillMaxWidth()) {
+                        Text("Сохранить черновик лимита")
+                    }
                 }
             }
         }
