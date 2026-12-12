@@ -5,7 +5,7 @@ Parental-control project with two applications:
 - **Kontrol Kids (Windows):** visible child-side app. Windows source lives in the `windows-kids-mvp` branch under `KontrolKids/`.
 - **Kontrol Parent (Android):** parent-side companion app. The Android project is in `app/`.
 
-## Kontrol Parent — Android 0.2.0
+## Kontrol Parent — Android 0.2.1
 
 - Parent PIN protected by PBKDF2-HMAC-SHA256 with a random salt.
 - Dark Compose interface with Computers and Settings tabs.
