@@ -1,5 +1,4 @@
 using Microsoft.Win32;
-using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 
@@ -15,16 +14,12 @@ public sealed record InstalledAppInfo(
 
 internal static class InstalledAppCatalog
 {
-    private static readonly string[] UninstallPaths =
-    [
-        @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
-        @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
-    ];
+    private static readonly string UninstallPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 
     public static IReadOnlyList<InstalledAppInfo> GetInstalledApps()
     {
         var shortcutTargets = ReadStartMenuShortcuts();
-        var byProcess = new Dictionary<string, InstalledAppInfo>(StringComparer.OrdinalIgnoreCase);
+        var byId = new Dictionary<string, InstalledAppInfo>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
         {
@@ -33,52 +28,58 @@ internal static class InstalledAppCatalog
                 try
                 {
                     using var baseKey = RegistryKey.OpenBaseKey(hive, view);
-                    foreach (var uninstallPath in UninstallPaths.Distinct(StringComparer.OrdinalIgnoreCase))
+                    using var uninstallKey = baseKey.OpenSubKey(UninstallPath);
+                    if (uninstallKey is null) continue;
+
+                    foreach (var subKeyName in uninstallKey.GetSubKeyNames())
                     {
-                        using var uninstallKey = baseKey.OpenSubKey(uninstallPath);
-                        if (uninstallKey is null) continue;
-
-                        foreach (var subKeyName in uninstallKey.GetSubKeyNames())
+                        try
                         {
-                            try
-                            {
-                                using var appKey = uninstallKey.OpenSubKey(subKeyName);
-                                if (appKey is null) continue;
+                            using var appKey = uninstallKey.OpenSubKey(subKeyName);
+                            if (appKey is null) continue;
 
-                                var name = ReadString(appKey, "DisplayName");
-                                if (string.IsNullOrWhiteSpace(name)) continue;
-                                if (ReadDword(appKey, "SystemComponent") == 1) continue;
-                                if (!string.IsNullOrWhiteSpace(ReadString(appKey, "ParentKeyName"))) continue;
+                            var name = ReadString(appKey, "DisplayName");
+                            if (string.IsNullOrWhiteSpace(name)) continue;
+                            if (ReadDword(appKey, "SystemComponent") == 1) continue;
+                            if (!string.IsNullOrWhiteSpace(ReadString(appKey, "ParentKeyName"))) continue;
+                            var releaseType = ReadString(appKey, "ReleaseType");
+                            if (!string.IsNullOrWhiteSpace(releaseType)) continue;
 
-                                var publisher = ReadString(appKey, "Publisher") ?? "";
-                                var version = ReadString(appKey, "DisplayVersion") ?? "";
-                                var executable = ResolveExecutable(
-                                    ReadString(appKey, "DisplayIcon"),
-                                    ReadString(appKey, "InstallLocation"),
-                                    name,
-                                    shortcutTargets);
+                            var publisher = ReadString(appKey, "Publisher") ?? "";
+                            var version = ReadString(appKey, "DisplayVersion") ?? "";
+                            var executable = ResolveExecutable(
+                                ReadString(appKey, "DisplayIcon"),
+                                ReadString(appKey, "InstallLocation"),
+                                name,
+                                shortcutTargets);
+                            var processName = executable is null
+                                ? ""
+                                : Path.GetFileNameWithoutExtension(executable);
 
-                                if (executable is null) continue;
-                                var processName = Path.GetFileNameWithoutExtension(executable);
-                                if (string.IsNullOrWhiteSpace(processName) || IsWindowsComponent(processName)) continue;
-
-                                var id = processName.ToLowerInvariant();
-                                if (!byProcess.ContainsKey(id))
-                                {
-                                    byProcess[id] = new InstalledAppInfo(id, name.Trim(), processName, publisher, version);
-                                }
-                            }
-                            catch { /* An individual uninstall entry can be malformed or inaccessible. */ }
+                            var id = Normalize(name) + "|" + Normalize(publisher);
+                            if (string.IsNullOrWhiteSpace(id) || id == "|") id = Normalize(subKeyName);
+                            if (!byId.ContainsKey(id))
+                                byId[id] = new InstalledAppInfo(id, name.Trim(), processName, publisher, version);
                         }
+                        catch { /* An individual uninstall entry can be malformed or inaccessible. */ }
                     }
                 }
                 catch { /* Registry view may be unavailable on this Windows installation. */ }
             }
         }
 
-        return byProcess.Values
+        // Include Start Menu applications which do not register an Uninstall entry.
+        foreach (var item in shortcutTargets)
+        {
+            var processName = Path.GetFileNameWithoutExtension(item.Value);
+            if (string.IsNullOrWhiteSpace(processName) || IsWindowsComponent(processName)) continue;
+            var id = "shortcut|" + item.Key;
+            byId.TryAdd(id, new InstalledAppInfo(id, item.Key, processName, "", ""));
+        }
+
+        return byId.Values
             .OrderBy(app => app.Name, StringComparer.CurrentCultureIgnoreCase)
-            .Take(500)
+            .Take(1000)
             .ToArray();
     }
 
@@ -93,7 +94,7 @@ internal static class InstalledAppCatalog
 
         foreach (var root in roots)
         {
-            IEnumerable<string> shortcuts;
+            string[] shortcuts;
             try { shortcuts = Directory.EnumerateFiles(root, "*.lnk", SearchOption.AllDirectories).Take(2500).ToArray(); }
             catch { continue; }
 
@@ -112,9 +113,8 @@ internal static class InstalledAppCatalog
                     dynamic dynamicShortcut = shortcut;
                     var target = (string?)dynamicShortcut.TargetPath;
                     if (string.IsNullOrWhiteSpace(target) || !File.Exists(target)) continue;
-
-                    var shortcutName = Path.GetFileNameWithoutExtension(shortcutPath);
-                    result.TryAdd(Normalize(shortcutName), target);
+                    var name = Path.GetFileNameWithoutExtension(shortcutPath);
+                    result.TryAdd(name, target);
                 }
                 catch { }
                 finally
@@ -126,7 +126,6 @@ internal static class InstalledAppCatalog
                 }
             }
         }
-
         return result;
     }
 
@@ -140,13 +139,18 @@ internal static class InstalledAppCatalog
         if (iconPath is not null && File.Exists(iconPath)) return iconPath;
 
         var normalizedName = Normalize(displayName);
-        if (shortcutTargets.TryGetValue(normalizedName, out var exact) && File.Exists(exact))
-            return exact;
+        var exact = shortcutTargets.FirstOrDefault(item =>
+            Normalize(item.Key).Equals(normalizedName, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(exact.Value) && File.Exists(exact.Value)) return exact.Value;
 
         var closeMatch = shortcutTargets
-            .Where(item => item.Key.Length >= 4 &&
-                (normalizedName.Contains(item.Key, StringComparison.OrdinalIgnoreCase) ||
-                 item.Key.Contains(normalizedName, StringComparison.OrdinalIgnoreCase)))
+            .Where(item =>
+            {
+                var key = Normalize(item.Key);
+                return key.Length >= 4 &&
+                    (normalizedName.Contains(key, StringComparison.OrdinalIgnoreCase) ||
+                     key.Contains(normalizedName, StringComparison.OrdinalIgnoreCase));
+            })
             .Select(item => item.Value)
             .FirstOrDefault(File.Exists);
         if (closeMatch is not null) return closeMatch;
@@ -157,7 +161,6 @@ internal static class InstalledAppCatalog
             var candidate = Path.Combine(installLocation, directoryName + ".exe");
             if (File.Exists(candidate)) return candidate;
         }
-
         return null;
     }
 
@@ -181,7 +184,6 @@ internal static class InstalledAppCatalog
                 if (exeEnd >= 0) value = value[..(exeEnd + 4)];
             }
         }
-
         value = value.Trim().Trim('"');
         return value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? value : null;
     }
@@ -189,15 +191,8 @@ internal static class InstalledAppCatalog
     private static string Normalize(string value) =>
         new(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 
-    private static string? ReadString(RegistryKey key, string name)
-    {
-        var value = key.GetValue(name);
-        return value switch
-        {
-            string text => text,
-            _ => null
-        };
-    }
+    private static string? ReadString(RegistryKey key, string name) =>
+        key.GetValue(name) is string text ? text : null;
 
     private static int ReadDword(RegistryKey key, string name)
     {
