@@ -251,6 +251,23 @@ private fun hasUsageAccess(context: Context): Boolean {
     return mode == AppOpsManager.MODE_ALLOWED
 }
 
+private fun loadTodayTotalUsage(context: Context): Long {
+    if (!hasUsageAccess(context)) return 0L
+    val calendar = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val start = calendar.timeInMillis
+    val end = System.currentTimeMillis()
+    val manager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+    return manager.queryAndAggregateUsageStats(start, end).values
+        .asSequence()
+        .filter { it.packageName != context.packageName }
+        .sumOf { it.totalTimeInForeground }
+}
+
 private fun loadTodayUsage(context: Context): List<AppUsageRow> {
     if (!hasUsageAccess(context)) return emptyList()
     val calendar = Calendar.getInstance().apply {
@@ -333,11 +350,13 @@ private fun DashboardScreen(context: Context) {
 private fun UsageStatisticsScreen(context: Context) {
     var hasAccess by remember { mutableStateOf(hasUsageAccess(context)) }
     var rows by remember { mutableStateOf(emptyList<AppUsageRow>()) }
+    var totalMillis by remember { mutableStateOf(0L) }
     var refreshedAt by remember { mutableStateOf("") }
 
     fun refresh() {
         hasAccess = hasUsageAccess(context)
         rows = loadTodayUsage(context)
+        totalMillis = loadTodayTotalUsage(context)
         refreshedAt = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
     }
 
@@ -352,15 +371,14 @@ private fun UsageStatisticsScreen(context: Context) {
                     Text("Предоставить доступ")
                 }
             } else {
-                val total = rows.sumOf { it.millis }
-                Text(formatDuration(total), color = Accent, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                Text("Суммарное время в приложениях, которые Android предоставил для просмотра.", color = Muted, fontSize = 12.sp)
+                Text(formatDuration(totalMillis), color = Accent, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Text("Суммарное время приложений и системных компонентов на переднем плане по данным Android.", color = Muted, fontSize = 12.sp)
                 OutlinedButton(onClick = { refresh() }, modifier = Modifier.fillMaxWidth()) { Text("Обновить") }
             }
         }
         if (hasAccess) {
             GlassCard {
-                Text("Приложения и игры", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                Text("Время по приложениям и играм", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                 if (rows.isEmpty()) {
                     Text("За сегодня пока нет доступных данных. Нажмите «Обновить» позже.", color = Muted)
                 } else {
