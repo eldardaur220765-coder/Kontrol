@@ -64,12 +64,14 @@ public sealed class MainWindow : Window
     private CheckBox _startupCheck = null!;
     private CheckBox _discoveryCheck = null!;
     private LanDiscoveryResponder _discoveryResponder = null!;
+    private ParentInventoryServer _inventoryServer = null!;
 
     public MainWindow()
     {
         _statePath = Path.Combine(_dataDirectory, "state.json");
         _state = LoadState();
         _discoveryResponder = new LanDiscoveryResponder(_state.DeviceId);
+        _inventoryServer = new ParentInventoryServer(_state.DeviceId, InstalledAppCatalog.GetInstalledApps);
         Title = "Kontrol Kids";
         Width = 1160;
         Height = 780;
@@ -92,7 +94,9 @@ public sealed class MainWindow : Window
         _timer.Start();
         if (_state.LanDiscoveryEnabled && !_discoveryResponder.Start(out var discoveryError))
             _footer.Text = "Поиск по локальной сети недоступен: " + discoveryError;
-        Closed += (_, _) => { _timer.Stop(); _discoveryResponder.Dispose(); SaveState(); };
+        if (_state.LanDiscoveryEnabled && !_inventoryServer.Start(out var inventoryError))
+            _footer.Text = "Список приложений недоступен по локальной сети: " + inventoryError;
+        Closed += (_, _) => { _timer.Stop(); _discoveryResponder.Dispose(); _inventoryServer.Dispose(); SaveState(); };
     }
 
     private UIElement BuildInterface()
@@ -539,14 +543,26 @@ public sealed class MainWindow : Window
                 SaveState();
                 return;
             }
+            if (!_inventoryServer.Start(out var inventoryError))
+            {
+                _discoveryResponder.Stop();
+                _state.LanDiscoveryEnabled = false;
+                _initializing = true;
+                _discoveryCheck.IsChecked = false;
+                _initializing = false;
+                MessageBox.Show("Не удалось включить передачу списка приложений: " + inventoryError, "Kontrol Kids", MessageBoxButton.OK, MessageBoxImage.Warning);
+                SaveState();
+                return;
+            }
             _state.LanDiscoveryEnabled = true;
-            _footer.Text = "Компьютер виден для поиска в локальной сети.";
+            _footer.Text = "Компьютер виден в локальной сети. Список приложений доступен Kontrol Parent.";
         }
         else
         {
             _state.LanDiscoveryEnabled = false;
             _discoveryResponder.Stop();
-            _footer.Text = "Поиск этого компьютера с телефона выключен.";
+            _inventoryServer.Stop();
+            _footer.Text = "Обнаружение и передача списка приложений выключены.";
         }
         SaveState();
     }
