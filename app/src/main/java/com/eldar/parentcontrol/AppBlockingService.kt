@@ -1,7 +1,9 @@
 package com.eldar.parentcontrol
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
 import android.os.Handler
+import android.os.PowerManager
 import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
@@ -94,6 +96,7 @@ class AppBlockingService : AccessibilityService() {
 
     private fun enforcePolicy(packageName: String) {
         if (packageName == this.packageName) return
+        ensureUsageDay()
         if (packageName in blockedPackages) {
             returnToHome()
             return
@@ -108,6 +111,13 @@ class AppBlockingService : AccessibilityService() {
         }
     }
 
+    private fun ensureUsageDay() {
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        if (usagePrefs.getString("usage_day", null) != today) {
+            usagePrefs.edit().clear().putString("usage_day", today).apply()
+        }
+    }
+
     private fun recordCurrentUsage() {
         val foregroundPackage = currentPackage ?: return
         val now = SystemClock.elapsedRealtime()
@@ -115,13 +125,17 @@ class AppBlockingService : AccessibilityService() {
             lastSampleElapsed = now
             return
         }
-        val elapsed = (now - lastSampleElapsed).coerceAtLeast(0L)
-        if (elapsed == 0L) return
+        ensureUsageDay()
 
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        if (usagePrefs.getString("usage_day", null) != today) {
-            usagePrefs.edit().clear().putString("usage_day", today).apply()
+        val powerManager = getSystemService(POWER_SERVICE) as PowerManager
+        val keyguardManager = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        if (!powerManager.isInteractive || keyguardManager.isKeyguardLocked) {
+            lastSampleElapsed = now
+            return
         }
+
+        val elapsed = (now - lastSampleElapsed).coerceIn(0L, 7_500L)
+        if (elapsed == 0L) return
 
         val total = usagePrefs.getLong(foregroundPackage, 0L) + elapsed
         usagePrefs.edit().putLong(foregroundPackage, total).apply()
