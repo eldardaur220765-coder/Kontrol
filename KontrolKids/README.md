@@ -22,7 +22,7 @@ The Windows child-side companion for Kontrol.
 - LAN pairing and remote control from the Android parent app will be added later. This version works offline.
 
 ## Build
-GitHub Actions publishes a self-contained Windows x64 executable as the `KontrolKids-Windows-x64` artifact. Local build with .NET 8 SDK:
+GitHub Actions publishes a self-contained Windows x64 executable as the `KontrolKids-Windows-x64` artifact. Local build requires the .NET 10 SDK:
 
 ```powershell
 dotnet publish .\KontrolKids\KontrolKids.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o .\publish\KontrolKids
