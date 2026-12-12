@@ -6,7 +6,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="ParentControl"
+        android:label="Kontrol"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
@@ -21,7 +21,7 @@
             android:name=".AppBlockingService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true"
-            android:label="ParentControl — ограничения приложений">
+            android:label="Kontrol — ограничения приложений">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
