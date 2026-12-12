@@ -38,3 +38,10 @@ The child app can be found by Kontrol Parent on the same local network while the
 - The response contains a stable random installation ID, the Windows computer name, and app version.
 - It does not expose usage statistics, accept remote commands, or create a remote-control session.
 - The setting can be disabled in the child app's visible Settings tab. Windows Firewall may ask to allow the app on private networks.
+
+
+## Version 0.2.0 — parent LAN inventory
+- Adds a Windows installed-application catalogue using Windows uninstall registry entries and Start Menu shortcuts.
+- Resolves a launch process name for entries where an executable path can be identified.
+- Exposes a read-only TCP inventory endpoint on private LAN port 43822 for Kontrol Parent.
+- The endpoint accepts only `get_installed_apps`; it does not accept remote commands or modify limits.
