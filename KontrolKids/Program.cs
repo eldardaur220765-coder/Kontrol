@@ -70,8 +70,20 @@ public sealed class MainWindow : Window
     {
         _statePath = Path.Combine(_dataDirectory, "state.json");
         _state = LoadState();
+        if (string.IsNullOrWhiteSpace(_state.ParentPairingCode))
+        {
+            _state.ParentPairingCode = RandomNumberGenerator.GetInt32(100_000, 1_000_000).ToString();
+            SaveState();
+        }
         _discoveryResponder = new LanDiscoveryResponder(_state.DeviceId);
-        _inventoryServer = new ParentInventoryServer(_state.DeviceId, InstalledAppCatalog.GetInstalledApps);
+        _inventoryServer = new ParentInventoryServer(
+            _state.DeviceId,
+            InstalledAppCatalog.GetInstalledApps,
+            () => _state.ParentPairingCode,
+            () => _state.ParentApiToken,
+            token => Dispatcher.Invoke(() => { _state.ParentApiToken = token; SaveState(); }),
+            () => Dispatcher.Invoke(() => GetRemoteStatus()),
+            (overall, apps) => Dispatcher.Invoke(() => ApplyRemoteLimits(overall, apps)));
         Title = "Kontrol Kids";
         Width = 1160;
         Height = 780;
@@ -280,6 +292,14 @@ public sealed class MainWindow : Window
         var discoveryCard = Card(discoveryPanel, 14, new Thickness(18));
         discoveryCard.Margin = new Thickness(0, 14, 0, 0);
         panel.Children.Add(discoveryCard);
+
+        var pairingPanel = new StackPanel();
+        pairingPanel.Children.Add(Txt("Код подключения родителя", 14, TextBrush, FontWeights.SemiBold));
+        pairingPanel.Children.Add(Txt("Введите этот код в Kontrol Parent на телефоне. Он нужен для первого сопряжения компьютера с родительским устройством.", 11, MutedBrush));
+        pairingPanel.Children.Add(Txt(_state.ParentPairingCode, 30, AccentBrush, FontWeights.Bold));
+        var pairingCard = Card(pairingPanel, 14, new Thickness(18));
+        pairingCard.Margin = new Thickness(0, 14, 0, 0);
+        panel.Children.Add(pairingCard);
 
         var note = Txt("Важно: это первая Windows-версия. Сбор статистики и лимиты работают, пока Kontrol Kids запущен. Программа не является системной службой и не может гарантировать блокировку при закрытии приложения, использовании другой учётной записи или удалении. Родительский PIN защищает настройки внутри программы, но не заменяет отдельную учётную запись Windows.", 12, MutedBrush);
         note.TextWrapping = TextWrapping.Wrap;
@@ -562,7 +582,7 @@ public sealed class MainWindow : Window
             _state.LanDiscoveryEnabled = false;
             _discoveryResponder.Stop();
             _inventoryServer.Stop();
-            _footer.Text = "Обнаружение и передача списка приложений выключены.";
+            _footer.Text = "Обнаружение и подключение Kontrol Parent выключены.";
         }
         SaveState();
     }
@@ -577,6 +597,8 @@ public sealed class MainWindow : Window
             value.AppUsageSeconds = new Dictionary<string, int>(value.AppUsageSeconds ?? new(), StringComparer.OrdinalIgnoreCase);
             value.AppLimitsMinutes = new Dictionary<string, int>(value.AppLimitsMinutes ?? new(), StringComparer.OrdinalIgnoreCase);
             if (string.IsNullOrWhiteSpace(value.DeviceId)) value.DeviceId = Guid.NewGuid().ToString("N");
+            if (string.IsNullOrWhiteSpace(value.ParentPairingCode))
+                value.ParentPairingCode = RandomNumberGenerator.GetInt32(100_000, 1_000_000).ToString();
             value.OverallLimitMinutes = Math.Clamp(value.OverallLimitMinutes, 0, 1440);
             if (value.DateKey != DateTime.Today.ToString("yyyy-MM-dd"))
             {
@@ -598,6 +620,41 @@ public sealed class MainWindow : Window
             _lastSave = DateTime.Now;
         }
         catch (Exception ex) { if (_footer is not null) _footer.Text = "Ошибка сохранения: " + ex.Message; }
+    }
+
+    private object GetRemoteStatus()
+    {
+        var apps = _state.AppUsageSeconds
+            .Select(item => new
+            {
+                processName = item.Key,
+                usedSeconds = item.Value,
+                limitMinutes = _state.AppLimitsMinutes.TryGetValue(item.Key, out var limit) ? limit : 0
+            })
+            .OrderBy(item => item.processName, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        return new
+        {
+            type = "usage_status",
+            dateKey = _state.DateKey,
+            totalUsageSeconds = _state.TotalUsageSeconds,
+            overallLimitMinutes = _state.OverallLimitMinutes,
+            apps
+        };
+    }
+
+    private void ApplyRemoteLimits(int overallLimitMinutes, Dictionary<string, int> appLimits)
+    {
+        _state.OverallLimitMinutes = Math.Clamp(overallLimitMinutes, 0, 1440);
+        _state.AppLimitsMinutes = new Dictionary<string, int>(
+            appLimits.Where(item => !string.IsNullOrWhiteSpace(item.Key) && item.Value is >= 1 and <= 1440),
+            StringComparer.OrdinalIgnoreCase);
+        SaveState();
+        RefreshRows();
+        RefreshDashboard();
+        if (_footer is not null)
+            _footer.Text = "Лимиты обновлены из Kontrol Parent.";
     }
 
     private bool HasParentPin() => !string.IsNullOrWhiteSpace(_state.ParentPinSalt) && !string.IsNullOrWhiteSpace(_state.ParentPinHash);
@@ -736,6 +793,8 @@ public sealed class LocalState
     public int OverallLimitMinutes { get; set; } = 180;
     public string DeviceId { get; set; } = Guid.NewGuid().ToString("N");
     public bool LanDiscoveryEnabled { get; set; } = true;
+    public string ParentPairingCode { get; set; } = "";
+    public string? ParentApiToken { get; set; }
     public Dictionary<string, int> AppUsageSeconds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, int> AppLimitsMinutes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string? ParentPinSalt { get; set; }
