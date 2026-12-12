@@ -221,7 +221,7 @@ private fun ParentDashboard(context: Context, onLogout: () -> Unit) {
             }
         }
         Text(
-            "Локальное управление · Kontrol Parent 0.2.0",
+            "Локальное управление · Kontrol Parent 0.2.1",
             color = Color(0xFF71869F),
             fontSize = 10.sp,
             modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)
